@@ -4,6 +4,7 @@ import pytest
 
 from app.agent.state import AgentState, utcnow
 from app.config import Settings
+from app.database import Database
 from app.tools.implementations import Fixtures, load_fixtures
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -28,3 +29,10 @@ def settings(tmp_path: Path) -> Settings:
 
 def new_state(objective: str = "Check payment-service.") -> AgentState:
     return AgentState(objective=objective, created_at=utcnow())
+
+
+@pytest.fixture
+def db(settings: Settings) -> Database:
+    database = Database(settings.database_url)
+    database.create_schema()
+    return database
