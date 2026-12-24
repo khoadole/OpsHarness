@@ -17,7 +17,7 @@ from app.agent.state import (
     new_id,
     utcnow,
 )
-from app.config import Settings
+from app.config import Settings, scrub_secrets
 from app.llm.provider import (
     MalformedResponse,
     Provider,
@@ -116,8 +116,12 @@ class Harness:
             state.finish(RunStatus.LIMIT_EXCEEDED, TerminationReason.TIME_LIMIT, self.now())
             return
         except (RetriesExhausted, ProviderError) as exc:
-            log.warning("provider_failed", error=str(exc))
+            cause = exc.last_error if isinstance(exc, RetriesExhausted) else exc
+            log.warning("provider_failed", error=str(cause))
             step.error_code = ErrorCode.LLM_UNAVAILABLE
+            step.observation = error_observation(
+                ErrorCode.LLM_UNAVAILABLE, scrub_secrets(str(cause))[:300]
+            )
             state.finish(RunStatus.FAILED, TerminationReason.LLM_UNAVAILABLE, self.now())
             return
         except MalformedResponse as exc:

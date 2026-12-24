@@ -175,7 +175,8 @@ class OpenAIProvider:
             )
         except openai.APIStatusError as exc:
             retryable = exc.status_code in RETRYABLE_STATUS or exc.status_code >= 500
-            raise ProviderError(f"OpenAI HTTP {exc.status_code}", retryable=retryable) from exc
+            detail = f"OpenAI HTTP {exc.status_code} (code={exc.code}, param={exc.param})"
+            raise ProviderError(detail, retryable=retryable) from exc
         except openai.APIConnectionError as exc:  # includes APITimeoutError
             raise ProviderError(f"OpenAI {type(exc).__name__}", retryable=True) from exc
         return reply_from_completion(completion)

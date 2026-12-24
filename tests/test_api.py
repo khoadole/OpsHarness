@@ -176,6 +176,8 @@ def test_logs_are_correlated_and_never_leak_secrets(
 
     with TestClient(create_app(secret_settings, provider=LeakyProvider())) as client:
         run = start(client, HEALTHY)
+        steps = client.get(f"/api/v1/runs/{run['id']}/steps").text
+    assert sentinel not in steps and "LLM_UNAVAILABLE" in steps
     assert run["status"] == "FAILED"
     assert run["termination_reason"] == "LLM_UNAVAILABLE"
 
@@ -219,3 +221,18 @@ def test_trace_events_cover_tools_and_approval(
     assert requested["severity"] == "P2" and "description" not in requested
     decided = next(e for e in events if e["event"] == "approval_decided")
     assert decided["run_id"] == run["id"] and decided["decision"] == "approve"
+
+
+def test_unexpected_errors_use_the_error_envelope(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*_: Any, **__: Any) -> None:
+        raise RuntimeError("internal detail")
+
+    with TestClient(create_app(settings), raise_server_exceptions=False) as client:
+        monkeypatch.setattr("app.api.approvals.decide_approval", boom)
+        response = client.post("/api/v1/runs/r/approvals/a", json={"decision": "approve"})
+    assert response.status_code == 500
+    assert response.json() == {
+        "error": {"code": "INTERNAL_ERROR", "message": "Unexpected server error."}
+    }

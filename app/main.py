@@ -5,7 +5,6 @@ Run with: uvicorn app.main:create_app --factory
 
 import asyncio
 import logging
-import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
 from contextlib import asynccontextmanager
@@ -21,7 +20,7 @@ from app.agent.harness import Harness
 from app.agent.state import AgentState, utcnow
 from app.api import approvals, runs
 from app.api.runs import ApiError
-from app.config import Settings
+from app.config import Settings, scrub_secrets
 from app.database import Database
 from app.llm.mock import RuleBasedProvider
 from app.llm.provider import OpenAIProvider, Provider
@@ -29,7 +28,6 @@ from app.tools.implementations import load_fixtures
 
 logger = structlog.get_logger("opsharness.app")
 
-SECRET_PATTERN = re.compile(r"sk-[A-Za-z0-9_\-]{8,}")
 SENSITIVE_KEYS = ("api_key", "authorization", "password", "secret", "token_value")
 
 
@@ -45,7 +43,7 @@ def configure_logging(settings: Settings) -> None:
             elif isinstance(value, str):
                 for secret in secrets:
                     value = value.replace(secret, "[REDACTED]")
-                event[key] = SECRET_PATTERN.sub("[REDACTED]", value)
+                event[key] = scrub_secrets(value)
         return event
 
     structlog.configure(

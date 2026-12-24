@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -24,3 +25,11 @@ class Settings(BaseSettings):
     max_retries: int = Field(default=2, ge=0)
     approval_ttl_seconds: int = Field(default=3600, gt=0)
     log_level: str = "INFO"
+
+
+SECRET_PATTERN = re.compile(r"sk-[A-Za-z0-9_\-]{8,}")
+
+
+def scrub_secrets(text: str) -> str:
+    """Mask anything shaped like an OpenAI API key."""
+    return SECRET_PATTERN.sub("[REDACTED]", text)

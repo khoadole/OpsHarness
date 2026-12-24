@@ -154,6 +154,8 @@ async def test_sdk_errors_are_classified(error: Exception, retryable: bool) -> N
         await llm.decide(new_state())
     assert exc.value.retryable is retryable
     assert "sk-" not in str(exc.value)
+    if isinstance(error, openai.APIStatusError):
+        assert f"HTTP {error.status_code}" in str(exc.value) and "param=" in str(exc.value)
 
 
 async def test_history_pairs_tool_results_with_call_ids(
