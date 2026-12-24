@@ -1,0 +1,10 @@
+{"service_name":"payment-service","status":"degraded","error_rate":0.15,"latency_ms":3500}
+{"service_name":"inventory-service","status":"healthy","error_rate":0.001,"latency_ms":85}
+{"service_name":"auth-service","status":"healthy","error_rate":0.002,"latency_ms":120}
+{"service_name":"checkout-service","status":"down","error_rate":1.0,"latency_ms":0}
+{"service_name":"search-service","status":"degraded","error_rate":0.04,"latency_ms":1800}
+{"service_name":"notification-service","status":"healthy","error_rate":0.005,"latency_ms":210}
+{"service_name":"user-profile-service","status":"healthy","error_rate":0.0,"latency_ms":95}
+{"service_name":"shipping-service","status":"degraded","error_rate":0.12,"latency_ms":900}
+{"service_name":"reporting-service","status":"down","error_rate":1.0,"latency_ms":0}
+{"service_name":"gateway-service","status":"healthy","error_rate":0.003,"latency_ms":60}

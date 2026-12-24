@@ -1,0 +1,86 @@
+"""Pydantic contracts shared by tools, the harness and the HTTP API."""
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
+
+Severity = Literal["P1", "P2", "P3", "P4"]
+ServiceState = Literal["healthy", "degraded", "down"]
+
+MAX_SEARCH_RESULTS = 5
+EXCERPT_CHARS = 300
+
+
+class StrictModel(BaseModel):
+    """Rejects unknown fields and strips surrounding whitespace from strings."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, frozen=True)
+
+
+def _normalize_name(value: object) -> object:
+    return value.strip().lower() if isinstance(value, str) else value
+
+
+# Pydantic checks `pattern` before `to_lower`, so normalize in a before-validator.
+ServiceName = Annotated[
+    str,
+    BeforeValidator(_normalize_name),
+    StringConstraints(min_length=1, max_length=64, pattern=r"^[a-z0-9-]+$"),
+]
+
+
+# Fixture records
+
+
+class Runbook(StrictModel):
+    id: str = Field(pattern=r"^kb-\d{3}$")
+    title: str = Field(min_length=1, max_length=120)
+    body: str = Field(min_length=1, max_length=1000)
+
+
+class ServiceStatus(StrictModel):
+    service_name: ServiceName
+    status: ServiceState
+    error_rate: float = Field(ge=0, le=1)
+    latency_ms: int = Field(ge=0)
+
+
+# search_knowledge_base
+
+
+class SearchInput(StrictModel):
+    query: str = Field(min_length=1, max_length=256)
+
+
+class SearchHit(StrictModel):
+    id: str
+    title: str
+    excerpt: str = Field(max_length=EXCERPT_CHARS)
+
+
+class SearchOutput(StrictModel):
+    results: list[SearchHit] = Field(max_length=MAX_SEARCH_RESULTS)
+
+
+# get_service_status
+
+
+class ServiceStatusInput(StrictModel):
+    service_name: ServiceName
+
+
+# create_incident
+
+
+class IncidentDraft(StrictModel):
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(min_length=1, max_length=2000)
+    severity: Severity
+
+
+class IncidentReceipt(StrictModel):
+    incident_id: str
+    approval_id: str
+    severity: Severity
+    created_at: datetime
