@@ -3,9 +3,10 @@
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 
 from app.schemas import ErrorCode, ServiceStatus, ServiceStatusInput
-from app.tools.executor import ApprovalRequired, execute_tool, validate_output
+from app.tools.executor import ApprovalRequired, Budget, ToolResult, execute_tool, validate_output
 from app.tools.implementations import Fixtures
 from app.tools.registry import REGISTRY, ToolCallError, ToolSpec, get_tool, validate_arguments
 
@@ -18,6 +19,10 @@ def status_spec(handler: Any) -> ToolSpec:
         output_model=ServiceStatus,
         handler=handler,
     )
+
+
+async def run_tool(spec: ToolSpec, args: BaseModel, fixtures: Fixtures) -> ToolResult:
+    return await execute_tool(spec, args, fixtures, budget=Budget(10), attempt_timeout=1, retries=0)
 
 
 def test_allowlist_is_exactly_three_tools() -> None:
@@ -72,7 +77,7 @@ def test_error_message_omits_rejected_values() -> None:
 
 async def test_valid_read_returns_observation(fixtures: Fixtures) -> None:
     spec = get_tool("get_service_status")
-    result = await execute_tool(
+    result = await run_tool(
         spec, validate_arguments(spec, {"service_name": "auth-service"}), fixtures
     )
     assert result.error_code is None
@@ -82,7 +87,7 @@ async def test_valid_read_returns_observation(fixtures: Fixtures) -> None:
 async def test_permanent_tool_error_becomes_typed_observation(fixtures: Fixtures) -> None:
     spec = get_tool("get_service_status")
     args = validate_arguments(spec, {"service_name": "billing-service"})
-    result = await execute_tool(spec, args, fixtures)
+    result = await run_tool(spec, args, fixtures)
     assert result.error_code == ErrorCode.SERVICE_NOT_FOUND
     assert result.observation["error"]["code"] == "SERVICE_NOT_FOUND"
 
@@ -97,7 +102,7 @@ async def test_invalid_output_is_excluded(fixtures: Fixtures) -> None:
         }
 
     spec = status_spec(broken)
-    result = await execute_tool(spec, ServiceStatusInput(service_name="a"), fixtures)
+    result = await run_tool(spec, ServiceStatusInput(service_name="a"), fixtures)
     assert result.error_code == ErrorCode.INVALID_TOOL_OUTPUT
     assert "1.5" not in str(result.observation)
 
@@ -113,7 +118,7 @@ async def test_unexpected_handler_exception_is_contained(fixtures: Fixtures) -> 
     async def crash(_: Fixtures, __: ServiceStatusInput) -> None:
         raise RuntimeError("secret internal detail")
 
-    result = await execute_tool(status_spec(crash), ServiceStatusInput(service_name="a"), fixtures)
+    result = await run_tool(status_spec(crash), ServiceStatusInput(service_name="a"), fixtures)
     assert result.error_code == ErrorCode.TOOL_ERROR
     assert "secret internal detail" not in str(result.observation)
 
@@ -122,4 +127,4 @@ async def test_approval_gated_tool_cannot_be_dispatched(fixtures: Fixtures) -> N
     spec = get_tool("create_incident")
     args = validate_arguments(spec, {"title": "t", "description": "d", "severity": "P2"})
     with pytest.raises(ApprovalRequired):
-        await execute_tool(spec, args, fixtures)
+        await run_tool(spec, args, fixtures)
