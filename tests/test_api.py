@@ -1,0 +1,190 @@
+"""HTTP contract and observability (T01, T02, T09, T20, T21, T23)."""
+
+import json
+from collections.abc import Iterator
+from datetime import timedelta
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from app.agent.state import utcnow
+from app.config import Settings
+from app.llm.mock import ScriptedProvider
+from app.llm.provider import ProviderError, ProviderReply
+from app.main import create_app
+
+DEGRADED = {"objective": "Check payment-service and open an incident if it is unhealthy."}
+HEALTHY = {"objective": "Check inventory-service."}
+
+
+@pytest.fixture
+def client(settings: Settings) -> Iterator[TestClient]:
+    with TestClient(create_app(settings)) as test_client:
+        yield test_client
+
+
+def start(client: TestClient, body: dict[str, str] = DEGRADED) -> dict[str, Any]:
+    response = client.post("/api/v1/runs", json=body)
+    assert response.status_code == 201, response.text
+    return response.json()  # type: ignore[no-any-return]
+
+
+def decide(client: TestClient, run: dict[str, Any], decision: str) -> Any:
+    url = f"/api/v1/runs/{run['id']}/approvals/{run['approval']['id']}"
+    return client.post(url, json={"decision": decision})
+
+
+def test_health(client: TestClient) -> None:
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "provider": "mock"}
+
+
+def test_healthy_run_is_created_and_retrievable(client: TestClient) -> None:
+    run = start(client, HEALTHY)
+    assert run["status"] == "COMPLETED"
+    assert run["termination_reason"] == "FINAL_ANSWER"
+    assert run["result"]["incident"] is None
+    assert "healthy" in run["result"]["answer"]
+    fetched = client.get(f"/api/v1/runs/{run['id']}").json()
+    assert fetched["id"] == run["id"] and fetched["status"] == "COMPLETED"
+
+
+@pytest.mark.parametrize(
+    "body", [{"objective": "   "}, {"objective": ""}, {}, {"objective": "x", "priority": 1}]
+)
+def test_invalid_objective_is_rejected_before_the_provider(
+    settings: Settings, body: dict[str, Any]
+) -> None:
+    provider = ScriptedProvider([])
+    with TestClient(create_app(settings, provider=provider)) as client:
+        response = client.post("/api/v1/runs", json=body)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert provider.seen == []
+
+
+def test_degraded_run_waits_and_approval_creates_one_incident(client: TestClient) -> None:
+    run = start(client)
+    assert run["status"] == "WAITING_APPROVAL"
+    assert run["approval"]["tool"] == "create_incident"
+    assert run["approval"]["payload"]["severity"] == "P2"
+    assert run["result"] is None
+
+    steps = client.get(f"/api/v1/runs/{run['id']}/steps").json()
+    assert [s["ordinal"] for s in steps] == [1, 2, 3]
+    assert [s["tool_name"] for s in steps] == [
+        "get_service_status",
+        "search_knowledge_base",
+        "create_incident",
+    ]
+    assert client.get("/api/v1/incidents").json() == []
+
+    approved = decide(client, run, "approve")
+    assert approved.status_code == 200
+    body = approved.json()
+    assert body["status"] == "COMPLETED"
+    assert body["approval"]["status"] == "APPROVED"
+    incident = body["result"]["incident"]
+
+    replay = decide(client, run, "approve")
+    assert replay.status_code == 200
+    assert replay.json()["result"]["incident"] == incident
+
+    incidents = client.get("/api/v1/incidents").json()
+    assert len(incidents) == 1
+    assert incidents[0]["incident_id"] == incident["incident_id"]
+    assert incidents[0]["title"] == run["approval"]["payload"]["title"]
+
+
+def test_rejection_creates_nothing_and_blocks_approval(client: TestClient) -> None:
+    run = start(client)
+    rejected = decide(client, run, "reject")
+    assert rejected.status_code == 200
+    assert rejected.json()["status"] == "REJECTED"
+    conflict = decide(client, run, "approve")
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "DECISION_CONFLICT"
+    assert client.get("/api/v1/incidents").json() == []
+
+
+def test_unrelated_ids_and_replacement_payloads_change_nothing(client: TestClient) -> None:
+    run, other = start(client), start(client)
+    wrong = client.post(
+        f"/api/v1/runs/{other['id']}/approvals/{run['approval']['id']}",
+        json={"decision": "approve"},
+    )
+    assert wrong.status_code == 404
+    tampered = client.post(
+        f"/api/v1/runs/{run['id']}/approvals/{run['approval']['id']}",
+        json={"decision": "approve", "payload": {"severity": "P4"}},
+    )
+    assert tampered.status_code == 422
+    invalid = decide(client, run, "maybe")
+    assert invalid.status_code == 422
+    assert client.get("/api/v1/incidents").json() == []
+    assert client.get(f"/api/v1/runs/{run['id']}").json()["status"] == "WAITING_APPROVAL"
+
+
+def test_missing_run_is_404(client: TestClient) -> None:
+    for path in ("/api/v1/runs/run_missing", "/api/v1/runs/run_missing/steps"):
+        response = client.get(path)
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "RUN_NOT_FOUND"
+
+
+def test_expired_approval_is_410(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = start(client)
+    later = utcnow() + timedelta(days=2)
+    monkeypatch.setattr("app.api.approvals.utcnow", lambda: later)
+    response = decide(client, run, "approve")
+    assert response.status_code == 410
+    assert response.json()["error"]["code"] == "APPROVAL_EXPIRED"
+    assert client.get(f"/api/v1/runs/{run['id']}").json()["status"] == "EXPIRED"
+    assert client.get("/api/v1/incidents").json() == []
+
+
+def test_pending_approval_survives_app_restart(settings: Settings) -> None:
+    with TestClient(create_app(settings)) as first:
+        run = start(first)
+    with TestClient(create_app(settings)) as second:
+        response = decide(second, run, "approve")
+        assert response.status_code == 200
+        assert response.json()["status"] == "COMPLETED"
+        assert len(second.get("/api/v1/incidents").json()) == 1
+
+
+def test_openai_mode_requires_api_key(settings: Settings) -> None:
+    live = settings.model_copy(update={"llm_provider": "openai", "openai_api_key": None})
+    with pytest.raises(RuntimeError, match="OPENAI_API_KEY"), TestClient(create_app(live)):
+        pass
+
+
+def test_logs_are_correlated_and_never_leak_secrets(
+    settings: Settings, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sentinel = "sk-sentinel-0123456789abcdef"
+    secret_settings = settings.model_copy(update={"openai_api_key": SecretStr(sentinel)})
+
+    class LeakyProvider:
+        name = "leaky"
+
+        async def decide(self, state: Any) -> ProviderReply:
+            raise ProviderError(f"auth failed for key {sentinel}", retryable=False)
+
+    with TestClient(create_app(secret_settings, provider=LeakyProvider())) as client:
+        run = start(client, HEALTHY)
+    assert run["status"] == "FAILED"
+    assert run["termination_reason"] == "LLM_UNAVAILABLE"
+
+    output = capsys.readouterr().out
+    assert sentinel not in output
+    events = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+    run_events = [e for e in events if e.get("run_id") == run["id"]]
+    names = {e["event"] for e in run_events}
+    assert {"run_started", "llm_attempt", "provider_failed", "run_finished"} <= names
+    finished = next(e for e in run_events if e["event"] == "run_finished")
+    assert finished["termination_reason"] == "LLM_UNAVAILABLE"
+    assert all("objective" not in e for e in run_events)

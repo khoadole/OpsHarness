@@ -125,3 +125,62 @@ class RunResult(StrictModel):
 
     answer: str | None = None
     incident: IncidentReceipt | None = None
+
+
+# HTTP API
+
+
+class RunCreate(StrictModel):
+    objective: str = Field(min_length=1, max_length=2000)
+
+
+class DecisionRequest(StrictModel):
+    """Exactly one field: the body can never carry a replacement payload."""
+
+    decision: Literal["approve", "reject"]
+
+
+class ApprovalView(BaseModel):
+    id: str
+    status: str
+    tool: Literal["create_incident"] = "create_incident"
+    payload: IncidentDraft
+    expires_at: datetime
+    decided_at: datetime | None
+
+
+class RunResponse(BaseModel):
+    id: str
+    objective: str
+    status: str
+    termination_reason: str | None
+    step_count: int
+    active_ms: int
+    approval: ApprovalView | None
+    result: RunResult | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class StepResponse(BaseModel):
+    ordinal: int
+    decision: dict[str, Any] | None
+    tool_name: str | None
+    arguments: dict[str, Any] | None
+    observation: dict[str, Any] | None
+    error_code: str | None
+    llm_attempts: int
+    tool_attempts: int
+    duration_ms: int
+    input_tokens: int | None
+    output_tokens: int | None
+    created_at: datetime
+
+
+class IncidentResponse(BaseModel):
+    incident_id: str
+    approval_id: str
+    title: str
+    description: str
+    severity: Severity
+    created_at: datetime
