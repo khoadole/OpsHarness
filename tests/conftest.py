@@ -31,6 +31,15 @@ def no_network(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(socket, "getaddrinfo", no_dns)
 
 
+@pytest.fixture(autouse=True)
+def isolated_environment(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Settings must not pick up variables exported in the developer's shell."""
+    if request.node.get_closest_marker("live"):
+        return
+    for name in Settings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
+
+
 @pytest.fixture(scope="session")
 def fixtures() -> Fixtures:
     return load_fixtures(DATA_DIR)
