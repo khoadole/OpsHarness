@@ -330,3 +330,23 @@ def test_observation_is_labelled_and_capped() -> None:
 def test_correction_message_names_error() -> None:
     message = correction_message({"error": {"code": "UNKNOWN_TOOL", "message": "Unknown tool"}})
     assert "UNKNOWN_TOOL" in message
+
+
+async def test_invalid_tool_output_never_reaches_the_model(
+    monkeypatch: pytest.MonkeyPatch, fixtures: Fixtures, settings: Settings
+) -> None:
+    async def corrupt(_: Fixtures, args: ServiceStatusInput) -> dict[str, object]:
+        return {
+            "service_name": args.service_name,
+            "status": "healthy",
+            "error_rate": 1.5,
+            "latency_ms": 10,
+        }
+
+    replace_status_tool(monkeypatch, corrupt)
+    provider = ScriptedProvider([STATUS, final("Status unknown.")])
+    state = await make(provider, fixtures, settings).run(new_state())
+    assert state.steps[0].error_code == ErrorCode.INVALID_TOOL_OUTPUT
+    visible = provider.seen[1][0]
+    assert visible is not None and visible["error"]["code"] == "INVALID_TOOL_OUTPUT"
+    assert "1.5" not in str(visible) and "healthy" not in str(visible)

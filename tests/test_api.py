@@ -188,3 +188,34 @@ def test_logs_are_correlated_and_never_leak_secrets(
     finished = next(e for e in run_events if e["event"] == "run_finished")
     assert finished["termination_reason"] == "LLM_UNAVAILABLE"
     assert all("objective" not in e for e in run_events)
+
+
+def test_concurrent_http_approvals_create_one_incident(client: TestClient) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    run = start(client)
+    with ThreadPoolExecutor(4) as pool:
+        responses = list(pool.map(lambda _: decide(client, run, "approve"), range(4)))
+    assert {r.status_code for r in responses} == {200}
+    assert len({r.json()["result"]["incident"]["incident_id"] for r in responses}) == 1
+    assert len(client.get("/api/v1/incidents").json()) == 1
+
+
+def test_trace_events_cover_tools_and_approval(
+    settings: Settings, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with TestClient(create_app(settings)) as client:
+        run = start(client)
+        decide(client, run, "approve")
+    events = [
+        json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")
+    ]
+    tool_attempts = [e for e in events if e["event"] == "tool_attempt"]
+    assert {e["tool"] for e in tool_attempts} == {"get_service_status", "search_knowledge_base"}
+    assert all(
+        {"run_id", "step", "attempt", "duration_ms", "outcome"} <= e.keys() for e in tool_attempts
+    )
+    requested = next(e for e in events if e["event"] == "approval_requested")
+    assert requested["severity"] == "P2" and "description" not in requested
+    decided = next(e for e in events if e["event"] == "approval_decided")
+    assert decided["run_id"] == run["id"] and decided["decision"] == "approve"

@@ -1,4 +1,6 @@
+import socket
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -8,6 +10,23 @@ from app.database import Database
 from app.tools.implementations import Fixtures, load_fixtures
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The offline suite must never reach the network (for example a real OpenAI call)."""
+    real_connect = socket.socket.connect
+
+    def guarded(self: socket.socket, address: Any) -> None:
+        if isinstance(address, tuple):
+            raise RuntimeError(f"Network access blocked in tests: {address!r}")
+        real_connect(self, address)
+
+    def no_dns(host: Any, *args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError(f"Network access blocked in tests: DNS lookup for {host!r}")
+
+    monkeypatch.setattr(socket.socket, "connect", guarded)
+    monkeypatch.setattr(socket, "getaddrinfo", no_dns)
 
 
 @pytest.fixture(scope="session")

@@ -200,3 +200,9 @@ def test_messages_start_with_policy_and_objective() -> None:
     messages = build_messages(new_state("Check auth-service."))
     assert messages[0]["role"] == "system" and "untrusted" in messages[0]["content"]
     assert messages[1] == {"role": "user", "content": "Objective: Check auth-service."}
+
+
+async def test_real_client_cannot_reach_network_in_tests() -> None:
+    llm = OpenAIProvider.from_api_key("sk-test-not-real", "test-model")
+    with pytest.raises(Exception, match="Network access blocked"):
+        await llm.decide(new_state())
