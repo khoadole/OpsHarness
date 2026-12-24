@@ -2,9 +2,9 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, TypeAdapter
 
 Severity = Literal["P1", "P2", "P3", "P4"]
 ServiceState = Literal["healthy", "degraded", "down"]
@@ -100,3 +100,28 @@ class IncidentReceipt(StrictModel):
     approval_id: str
     severity: Severity
     created_at: datetime
+
+
+# Model decisions: exactly one normalized object per turn
+
+
+class ToolCallDecision(StrictModel):
+    type: Literal["tool_call"]
+    name: str = Field(min_length=1, max_length=64)
+    arguments: dict[str, Any]
+
+
+class FinalDecision(StrictModel):
+    type: Literal["final"]
+    answer: str = Field(min_length=1, max_length=4000)
+
+
+Decision = Annotated[ToolCallDecision | FinalDecision, Field(discriminator="type")]
+DECISION_ADAPTER: TypeAdapter[ToolCallDecision | FinalDecision] = TypeAdapter(Decision)
+
+
+class RunResult(StrictModel):
+    """Terminal outcome. Only the server sets `incident`, from a committed row."""
+
+    answer: str | None = None
+    incident: IncidentReceipt | None = None
