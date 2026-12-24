@@ -26,6 +26,7 @@ pythonpath = ["."]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+markers = ["live: calls the real OpenAI API; runs only with OPENAI_LIVE_TEST=1"]
 
 [tool.ruff]
 line-length = 100

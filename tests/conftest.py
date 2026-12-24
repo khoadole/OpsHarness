@@ -13,8 +13,10 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 
 @pytest.fixture(autouse=True)
-def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+def no_network(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """The offline suite must never reach the network (for example a real OpenAI call)."""
+    if request.node.get_closest_marker("live"):
+        return
     real_connect = socket.socket.connect
 
     def guarded(self: socket.socket, address: Any) -> None:
