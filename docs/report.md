@@ -52,7 +52,7 @@ All results below were observed on 2026-12-25 on the development machine.
 | Check | Result |
 | --- | --- |
 | `uv sync --locked` in a fresh clone | Installed from the lockfile |
-| `uv run pytest -q` | 174 passed, 1 skipped (the opt-in live OpenAI test), about 3.2 s |
+| `uv run pytest -q` | 175 passed, 1 skipped (the opt-in live OpenAI test), about 3.2–3.7 s |
 | `uv run ruff check app tests` and `ruff format --check app tests` | Clean |
 | `uv run mypy app tests` (strict) | No issues in 34 files |
 | Manual run with uvicorn (mock mode) | See below |
