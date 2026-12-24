@@ -1,29 +1,37 @@
 # Database design
 
-Use SQLite with foreign keys enabled on every connection. Store timestamps in UTC and IDs as server-generated UUID strings. Validate JSON fields against application schemas before writing them.
+Use SQLite with foreign keys, WAL journal mode and a busy timeout on every connection. Store timestamps in UTC and IDs as server-generated UUID strings. Validate JSON fields against application schemas before writing them.
 
 ```mermaid
 erDiagram
     AGENT_RUNS ||--o{ EXECUTION_STEPS : records
-    EXECUTION_STEPS ||--o| APPROVALS : requests
+    AGENT_RUNS ||--o| APPROVALS : pauses_for
+    EXECUTION_STEPS ||--o| APPROVALS : proposes
     APPROVALS ||--o| INCIDENTS : authorizes
 ```
 
-| Table | Fields | Constraints and indexes |
+| Table | Fields | Constraints |
 | --- | --- | --- |
-| agent_runs | id, objective, status, step_count, active_ms, last_fingerprint, repeat_count, result_json, termination_reason, created_at, updated_at | PK id, index (status, updated_at), nonnegative counters |
-| execution_steps | id, run_id, ordinal, decision_json, tool_name, args_json, observation_json, error_code, attempts, duration_ms, created_at | PK id, FK run_id, unique (run_id, ordinal) |
-| approvals | id, step_id, payload_json, payload_hash, status, expires_at, decided_at, decision_actor | PK id, unique FK step_id, index (status, expires_at) |
+| agent_runs | id, objective, status, step_count, active_ms, result_json, termination_reason, created_at, updated_at | PK id, status in run states, nonnegative counters |
+| execution_steps | id, run_id, ordinal, decision_json, tool_name, args_json, observation_json, error_code, llm_attempts, tool_attempts, duration_ms, input_tokens, output_tokens, created_at | PK id, FK run_id, unique (run_id, ordinal) |
+| approvals | id, run_id, step_id, payload_json, status, created_at, expires_at, decided_at | PK id, FK run_id, unique FK step_id, status in PENDING, APPROVED, REJECTED, EXPIRED |
 | incidents | id, approval_id, title, description, severity, created_at | PK id, unique FK approval_id, severity in P1–P4 |
 
-A draft belongs to a run through its step. Resolve both IDs in the approval route with a join to prevent cross-run decisions. Store the validated payload as canonical JSON and its SHA-256 digest for consistency checks. The digest grants no permission.
+The approval row stores the validated draft as canonical JSON. After insert, only `status` and `decided_at` change. Decision bodies cannot carry arguments, so the committed incident always equals the stored draft. Approval IDs locate records and do not authenticate anyone.
 
 ## Write boundaries
 
-1. Reserve the next ordinal and increment the step counter in one transaction. Finalize the step with its observation and updated timing after the external call.
-2. Commit a valid write proposal, pending approval and WAITING_APPROVAL state together. Return the draft only after commit.
-3. Start a short write transaction for a decision. Verify ownership, payload integrity, remaining active budget and expiry. Update only a PENDING approval for a waiting run. Require exactly one affected row.
-4. For approval, insert the incident using approval_id as the idempotency key, validate its receipt and complete the run in the same transaction. For denial, record REJECTED without inserting an incident.
-5. Roll back on failure. Re-read before recording failure in a separate guarded transaction. A lost HTTP response after commit must leave the original receipt retrievable.
+1. **Reserve a step.** Insert the step with the next ordinal and increment `step_count` in one transaction. Finalize the step after the external call. No transaction stays open during model or tool calls.
+2. **Pause.** Commit the draft step, the PENDING approval and WAITING_APPROVAL together. Return the draft only after commit.
+3. **Decide.** Use one `BEGIN IMMEDIATE` transaction and check in this order:
+   1. Load the approval by `id` and `run_id`. Return 404 if absent.
+   2. Already APPROVED or REJECTED: return the current run for the same decision, or 409 for a different one. Already EXPIRED: return 410.
+   3. If now ≥ `expires_at`, mark the approval and run EXPIRED, commit and return 410.
+   4. Reject: mark the approval REJECTED and the run REJECTED.
+   5. Approve: `UPDATE approvals SET status='APPROVED' WHERE id=? AND status='PENDING'`, requiring one affected row. Insert the incident keyed by `approval_id`, validate the receipt and complete the run with the result.
+4. **Confirmed rollback.** An error before commit changes nothing. The approval stays PENDING, the API returns 503, and a later approve retries safely.
+5. **Uncertain outcome.** If commit itself raises, re-read the approval in a new session before answering. If it is APPROVED with an incident, return the receipt. If it is still PENDING, return 503 and allow a retry. The unique `approval_id` rules out a second incident either way.
 
-An identical repeated decision returns the existing result. A conflicting decision returns HTTP 409. On restart, preserve pending approvals and expire overdue drafts before accepting decisions.
+## Recovery and expiry
+
+On startup, mark RUNNING runs FAILED with reason INTERRUPTED, then expire overdue PENDING approvals. Reads and decisions also apply expiry lazily, so a run never shows WAITING_APPROVAL after its deadline.

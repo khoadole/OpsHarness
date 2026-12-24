@@ -4,11 +4,11 @@ Proposed base URL `http://localhost:8000`. All bodies use JSON. IDs below are sh
 
 | Method | Path | Success |
 | --- | --- | --- |
-| GET | /health | 200 readiness |
-| POST | /api/v1/runs | 201 persisted run, including paused or failed runs |
-| GET | /api/v1/runs/{id} | 200 current state and result |
+| GET | /health | 200 readiness, including a database check |
+| POST | /api/v1/runs | 201 RunResponse, including paused or failed runs |
+| GET | /api/v1/runs/{id} | 200 RunResponse |
 | GET | /api/v1/runs/{id}/steps | 200 steps ordered by ordinal |
-| POST | /api/v1/runs/{id}/approvals/{approval_id} | 200 decision result or identical replay |
+| POST | /api/v1/runs/{id}/approvals/{approval_id} | 200 RunResponse, also for an identical replay |
 | GET | /api/v1/incidents | 200 committed incidents |
 
 ## Start a run
@@ -17,15 +17,18 @@ Proposed base URL `http://localhost:8000`. All bodies use JSON. IDs below are sh
 {"objective":"Check payment-service and open an incident if it is unhealthy."}
 ```
 
-Require 1–2,000 characters after trimming. Reject unknown fields.
+Require 1–2,000 characters after trimming. Reject unknown fields. Every run endpoint returns the same RunResponse shape.
 
 ```json
 {
   "id": "run_01",
+  "objective": "Check payment-service and open an incident if it is unhealthy.",
   "status": "WAITING_APPROVAL",
+  "termination_reason": null,
   "step_count": 3,
   "approval": {
     "id": "approval_01",
+    "status": "PENDING",
     "expires_at": "2026-12-22T17:00:00Z",
     "tool": "create_incident",
     "payload": {
@@ -34,7 +37,9 @@ Require 1–2,000 characters after trimming. Reject unknown fields.
       "severity": "P2"
     }
   },
-  "result": null
+  "result": null,
+  "created_at": "2026-12-22T16:00:00Z",
+  "updated_at": "2026-12-22T16:00:01Z"
 }
 ```
 
@@ -47,14 +52,32 @@ POST to `/api/v1/runs/run_01/approvals/approval_01` with exactly one field. Allo
 ```
 
 ```json
-{"id":"run_01","status":"COMPLETED","result":{"incident_id":"inc_01","severity":"P2"}}
+{
+  "id": "run_01",
+  "status": "COMPLETED",
+  "termination_reason": "INCIDENT_CREATED",
+  "approval": {"id": "approval_01", "status": "APPROVED", "...": "..."},
+  "result": {
+    "answer": "Created incident inc_01 (P2).",
+    "incident": {"incident_id": "inc_01", "approval_id": "approval_01", "severity": "P2", "created_at": "2026-12-22T16:05:00Z"}
+  },
+  "...": "..."
+}
 ```
 
-A rejection returns REJECTED and a null result. A terminal run without a write may return a text answer. A failed or limited run exposes a termination reason.
+`result` is null while running or waiting. Otherwise it holds `answer` and `incident`, and only the server sets `incident`. A rejection returns REJECTED with a null result. Failed and limited runs carry a termination reason.
 
 ## Errors
 
-Use an envelope such as `{"error":{"code":"APPROVAL_EXPIRED","message":"Start a new run."}}`. Return 404 for missing or unrelated IDs, 409 for conflicting decisions, 410 for expiry, 422 for invalid input and 503 when persistence is unavailable.
+Use an envelope such as `{"error":{"code":"APPROVAL_EXPIRED","message":"Start a new run."}}`.
+
+| HTTP | Code | When |
+| --- | --- | --- |
+| 404 | RUN_NOT_FOUND, APPROVAL_NOT_FOUND | Missing ID, or approval belongs to another run |
+| 409 | DECISION_CONFLICT | A different decision was already recorded |
+| 410 | APPROVAL_EXPIRED | Decided at or after `expires_at` |
+| 422 | VALIDATION_ERROR | Invalid body, including extra fields |
+| 503 | PERSISTENCE_UNAVAILABLE | Write rolled back. The approval is still PENDING and may be retried |
 
 ## Postman collection plan
 

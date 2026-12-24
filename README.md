@@ -29,6 +29,6 @@ A proposed FastAPI service for investigating operational issues with an LLM. The
 
 ## Planned reviewer experience
 
-Mock mode will use local fixtures and a deterministic model adapter so reviewers can exercise the approval flow without credentials. A separate OpenAI adapter will support live model calls. Both paths will share the same validation, policy and persistence code.
+Mock mode will use local fixtures and a deterministic RuleBasedProvider so reviewers can exercise the approval flow without credentials. Automated tests use a separate ScriptedProvider. A separate OpenAI adapter will support live model calls. Both paths will share the same validation, policy and persistence code.
 
 Run instructions and links to verified artifacts will be added with the implementation.
