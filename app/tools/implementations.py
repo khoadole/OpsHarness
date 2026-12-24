@@ -9,14 +9,20 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
+from app.agent.state import new_id
+from app.database import IncidentRow
 from app.schemas import (
     EXCERPT_CHARS,
     MAX_SEARCH_RESULTS,
     ErrorCode,
+    IncidentDraft,
+    IncidentReceipt,
     Runbook,
     SearchHit,
     SearchInput,
@@ -105,3 +111,29 @@ async def get_service_status(fixtures: Fixtures, args: ServiceStatusInput) -> Se
     if status is None:
         raise ToolError(ErrorCode.SERVICE_NOT_FOUND, f"Unknown service: {args.service_name}")
     return status
+
+
+def create_incident(
+    session: Session, approval_id: str, draft: IncidentDraft, now: datetime
+) -> IncidentReceipt:
+    """Mock incident write. Called only inside the approval transaction, which commits it.
+
+    The unique approval_id column makes a second incident for one approval impossible.
+    """
+    row = IncidentRow(
+        id=new_id("inc"),
+        approval_id=approval_id,
+        title=draft.title,
+        description=draft.description,
+        severity=draft.severity,
+        created_at=now,
+    )
+    session.add(row)
+    session.flush()
+    receipt = IncidentReceipt(
+        incident_id=row.id,
+        approval_id=row.approval_id,
+        severity=draft.severity,
+        created_at=row.created_at,
+    )
+    return IncidentReceipt.model_validate(receipt.model_dump())
