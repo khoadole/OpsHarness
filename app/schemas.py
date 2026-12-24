@@ -1,6 +1,7 @@
 """Pydantic contracts shared by tools, the harness and the HTTP API."""
 
 from datetime import datetime
+from enum import StrEnum
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
@@ -10,6 +11,21 @@ ServiceState = Literal["healthy", "degraded", "down"]
 
 MAX_SEARCH_RESULTS = 5
 EXCERPT_CHARS = 300
+
+
+class ErrorCode(StrEnum):
+    """Typed error codes recorded on steps and returned to the model as observations."""
+
+    INVALID_DECISION = "INVALID_DECISION"
+    UNKNOWN_TOOL = "UNKNOWN_TOOL"
+    INVALID_ARGUMENTS = "INVALID_ARGUMENTS"
+    INVALID_TOOL_OUTPUT = "INVALID_TOOL_OUTPUT"
+    TOOL_ERROR = "TOOL_ERROR"
+    TOOL_UNAVAILABLE = "TOOL_UNAVAILABLE"
+    SERVICE_NOT_FOUND = "SERVICE_NOT_FOUND"
+    REPEATED_ACTION = "REPEATED_ACTION"
+    LLM_UNAVAILABLE = "LLM_UNAVAILABLE"
+    TIME_LIMIT = "TIME_LIMIT"
 
 
 class StrictModel(BaseModel):

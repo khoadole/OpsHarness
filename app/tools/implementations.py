@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from app.schemas import (
     EXCERPT_CHARS,
     MAX_SEARCH_RESULTS,
+    ErrorCode,
     Runbook,
     SearchHit,
     SearchInput,
@@ -102,5 +103,5 @@ async def search_knowledge_base(fixtures: Fixtures, args: SearchInput) -> Search
 async def get_service_status(fixtures: Fixtures, args: ServiceStatusInput) -> ServiceStatus:
     status = fixtures.services.get(args.service_name)
     if status is None:
-        raise ToolError("SERVICE_NOT_FOUND", f"Unknown service: {args.service_name}")
+        raise ToolError(ErrorCode.SERVICE_NOT_FOUND, f"Unknown service: {args.service_name}")
     return status
