@@ -129,3 +129,50 @@ def test_foreign_keys_are_enforced(db: Database) -> None:
     )
     with pytest.raises(IntegrityError), db.sessions.begin() as session:
         session.add(orphan)
+
+
+async def test_limit_terminations_are_persisted(
+    db: Database, fixtures: Fixtures, settings: Settings
+) -> None:
+    from app.llm.mock import ScriptedProvider, tool_call
+
+    async def checkpoint(state: AgentState) -> None:
+        await asyncio.to_thread(db.save_state, state)
+
+    two_steps = settings.model_copy(update={"max_agent_steps": 2})
+    script = [
+        tool_call("get_service_status", service_name=n) for n in ("auth-service", "x-service")
+    ]
+    harness = Harness(ScriptedProvider(script), fixtures, two_steps, checkpoint=checkpoint)
+    state = await harness.run(new_state())
+    stored = db.load_state(state.id)
+    assert stored is not None
+    assert stored.status is RunStatus.LIMIT_EXCEEDED
+    assert stored.termination_reason is TerminationReason.STEP_LIMIT
+    assert stored.active_ms == state.active_ms
+
+    timed_out = new_state()
+    timed_out.active_ms = int(settings.max_execution_seconds * 1000)
+    harness = Harness(ScriptedProvider([]), fixtures, settings, checkpoint=checkpoint)
+    await harness.run(timed_out)
+    stored = db.load_state(timed_out.id)
+    assert stored is not None and stored.termination_reason is TerminationReason.TIME_LIMIT
+
+
+def test_reads_do_not_wait_for_a_writer(db: Database, settings: Settings) -> None:
+    import sqlite3
+    import time
+
+    state = new_state()
+    db.save_state(state)
+    writer = sqlite3.connect(settings.database_url.removeprefix("sqlite:///"), isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    try:
+        started = time.monotonic()
+        db.ping()
+        assert db.load_state(state.id) is not None
+        assert db.list_incidents() == []
+        assert time.monotonic() - started < 1
+    finally:
+        writer.execute("ROLLBACK")
+        writer.close()

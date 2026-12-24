@@ -1,9 +1,10 @@
 """SQLite persistence with SQLAlchemy.
 
 Every public method opens one short transaction and closes it before returning, so no
-transaction is ever held across a model or tool call. All transactions start with
+transaction is ever held across a model or tool call. Write transactions start with
 BEGIN IMMEDIATE: writers queue on SQLite's single write lock (bounded by busy_timeout)
 instead of failing on a lock upgrade halfway through a read-then-write transaction.
+Read-only transactions use a plain BEGIN, so WAL lets them run alongside a writer.
 """
 
 from datetime import UTC, datetime
@@ -41,6 +42,7 @@ from app.agent.state import (
 from app.schemas import IncidentDraft, RunResult
 
 BUSY_TIMEOUT_MS = 5000
+READ_ONLY = "opsharness_read_only"
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -141,7 +143,8 @@ def _configure_sqlite(engine: Engine) -> None:
 
     @event.listens_for(engine, "begin")
     def on_begin(connection: Any) -> None:
-        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        read_only = connection.get_execution_options().get(READ_ONLY, False)
+        connection.exec_driver_sql("BEGIN" if read_only else "BEGIN IMMEDIATE")
 
 
 class Database:
@@ -150,13 +153,16 @@ class Database:
         if self.engine.dialect.name == "sqlite":
             _configure_sqlite(self.engine)
         self.sessions = sessionmaker(self.engine, expire_on_commit=False)
+        self.readers = sessionmaker(
+            self.engine.execution_options(**{READ_ONLY: True}), expire_on_commit=False
+        )
 
     def create_schema(self) -> None:
         Base.metadata.create_all(self.engine)
 
     def ping(self) -> None:
-        with self.engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
+        with self.readers.begin() as session:
+            session.execute(text("SELECT 1"))
 
     def save_state(self, state: AgentState) -> None:
         """Checkpoint a run. The approval row is inserted once and never overwritten here."""
@@ -170,7 +176,7 @@ class Database:
                 session.add(_approval_row(state.id, approval))
 
     def load_state(self, run_id: str) -> AgentState | None:
-        with self.sessions.begin() as session:
+        with self.readers.begin() as session:
             return _load(session, run_id)
 
     def get_run(self, run_id: str, now: datetime) -> AgentState | None:
@@ -180,7 +186,7 @@ class Database:
             return _load(session, run_id)
 
     def list_incidents(self) -> list[IncidentRow]:
-        with self.sessions.begin() as session:
+        with self.readers.begin() as session:
             return list(session.scalars(select(IncidentRow).order_by(IncidentRow.created_at)))
 
     def recover(self, now: datetime) -> tuple[int, int]:

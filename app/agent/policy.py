@@ -143,7 +143,7 @@ def _decide(
 
 def _is_committed(db: Database, approval_id: str, target: ApprovalStatus) -> bool:
     try:
-        with db.sessions.begin() as session:
+        with db.readers.begin() as session:
             approval = session.get(ApprovalRow, approval_id)
             return approval is not None and approval.status == target
     except SQLAlchemyError:

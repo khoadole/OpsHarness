@@ -80,6 +80,7 @@ class Harness:
                 reason = policy.limit_reached(state, self.settings.max_agent_steps, budget)
                 if reason is not None:
                     state.finish(RunStatus.LIMIT_EXCEEDED, reason, self.now())
+                    await self._save(state, budget)
                     break
                 step = state.add_step(self.now())
                 await self._save(state, budget)
