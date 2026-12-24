@@ -1,14 +1,23 @@
-"""Provider contract: a provider turns agent state into one raw decision."""
+"""Provider contract and the OpenAI tool-calling provider.
+
+A provider turns agent state into one raw decision. It never executes tools: the
+harness validates whatever comes back against the decision contract and the registry.
+"""
 
 import json
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol, cast
 
+import openai
+from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletion
 from pydantic import ValidationError
 
+from app.agent.policy import INVALID_DECISION_CODES
+from app.agent.prompts import SYSTEM_PROMPT, correction_message, format_observation
 from app.agent.state import AgentState
 from app.schemas import DECISION_ADAPTER, FinalDecision, ToolCallDecision
-from app.tools.registry import describe_validation_error
+from app.tools.registry import REGISTRY, describe_validation_error
 
 
 @dataclass(frozen=True)
@@ -52,3 +61,121 @@ def preview(raw: object, limit: int = 300) -> str:
     except (TypeError, ValueError):
         text = repr(raw)
     return text[:limit]
+
+
+# OpenAI
+
+RETRYABLE_STATUS = frozenset({408, 409, 429})
+
+
+def tool_definitions() -> list[dict[str, Any]]:
+    """Function-calling schemas generated from the registry's input models."""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": spec.name,
+                "description": spec.description,
+                "parameters": spec.input_model.model_json_schema(),
+            },
+        }
+        for spec in REGISTRY.values()
+    ]
+
+
+def build_messages(state: AgentState) -> list[dict[str, Any]]:
+    """Rebuild the conversation from stored steps, pairing tool results by call ID."""
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": f"Objective: {state.objective}"},
+    ]
+    for step in state.steps:
+        if step.error_code in INVALID_DECISION_CODES:
+            messages.append({"role": "user", "content": correction_message(step.observation)})
+        elif step.tool_name and step.call_id and step.observation is not None:
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": step.call_id,
+                            "type": "function",
+                            "function": {
+                                "name": step.tool_name,
+                                "arguments": json.dumps(step.arguments),
+                            },
+                        }
+                    ],
+                }
+            )
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": step.call_id,
+                    "content": format_observation(step.observation),
+                }
+            )
+    return messages
+
+
+def reply_from_completion(completion: ChatCompletion) -> ProviderReply:
+    """Normalize one completion into exactly one decision, or raise MalformedResponse."""
+    if not completion.choices:
+        raise MalformedResponse("response has no choices")
+    message = completion.choices[0].message
+    usage = completion.usage
+    tokens: dict[str, Any] = {
+        "input_tokens": usage.prompt_tokens if usage else None,
+        "output_tokens": usage.completion_tokens if usage else None,
+    }
+    tool_calls = message.tool_calls or []
+    if len(tool_calls) > 1:
+        raise MalformedResponse("more than one tool call in a single turn")
+    if tool_calls:
+        call = tool_calls[0]
+        function = getattr(call, "function", None)
+        if call.type != "function" or function is None:
+            raise MalformedResponse("unsupported tool call type")
+        try:
+            arguments = json.loads(function.arguments or "{}")
+        except json.JSONDecodeError as exc:
+            raise MalformedResponse("tool arguments are not valid JSON") from exc
+        raw = {"type": "tool_call", "name": function.name, "arguments": arguments}
+        return ProviderReply(raw=raw, call_id=call.id, **tokens)
+    if message.refusal:
+        raise MalformedResponse("the model refused to answer")
+    content = (message.content or "").strip()
+    if not content:
+        raise MalformedResponse("empty response")
+    return ProviderReply(raw={"type": "final", "answer": content}, **tokens)
+
+
+class OpenAIProvider:
+    """Live provider. SDK retries are disabled; the harness owns retries and timeouts."""
+
+    name = "openai"
+
+    def __init__(self, model: str, client: AsyncOpenAI) -> None:
+        self.model = model
+        self.client = client
+
+    @classmethod
+    def from_api_key(cls, api_key: str, model: str) -> "OpenAIProvider":
+        return cls(model, AsyncOpenAI(api_key=api_key, max_retries=0))
+
+    async def decide(self, state: AgentState) -> ProviderReply:
+        try:
+            completion = await self.client.chat.completions.create(
+                model=self.model,
+                messages=cast(Any, build_messages(state)),
+                tools=cast(Any, tool_definitions()),
+                tool_choice="auto",
+                parallel_tool_calls=False,
+            )
+        except openai.APIStatusError as exc:
+            retryable = exc.status_code in RETRYABLE_STATUS or exc.status_code >= 500
+            raise ProviderError(f"OpenAI HTTP {exc.status_code}", retryable=retryable) from exc
+        except openai.APIConnectionError as exc:  # includes APITimeoutError
+            raise ProviderError(f"OpenAI {type(exc).__name__}", retryable=True) from exc
+        return reply_from_completion(completion)
