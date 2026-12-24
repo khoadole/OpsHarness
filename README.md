@@ -163,7 +163,7 @@ tests/                      offline test suite
 - Single process only. `POST /runs` blocks for the whole investigation, and with the OpenAI provider that can take tens of seconds. A crash or cancelled request mid-run leaves the run `RUNNING` until the next startup marks it `INTERRUPTED`. Runs are not resumed automatically.
 - Incidents are deduplicated per approval, not per outage. Two runs about the same failure can create two incidents if both are approved.
 - Search is keyword overlap over a dozen runbooks. The mock tools read static snapshots.
-- The rule-based provider is a demo heuristic. It finds the first `*-service` token and treats the word "incident" as a request to draft one.
+- The rule-based provider is a demo heuristic. It finds the first `*-service` token and treats the word "incident" as a request to draft one. Its draft lists the titles of retrieved runbooks that mention the service. That list can include the adversarial `kb-012`, which the operator sees before deciding. Its text never changes what the provider does.
 - Live OpenAI behavior has an opt-in smoke test only. Its results are not part of the offline suite.
 
 ## Future improvements
