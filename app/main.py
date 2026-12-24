@@ -129,6 +129,11 @@ def create_app(settings: Settings | None = None, provider: Provider | None = Non
         details = [{"loc": [str(part) for part in e["loc"]], "msg": e["msg"]} for e in exc.errors()]
         return error_response(422, "VALIDATION_ERROR", "Invalid request.", details)
 
+    @app.exception_handler(Exception)
+    async def unexpected_error(_: Request, exc: Exception) -> JSONResponse:
+        logger.error("unhandled_error", error=type(exc).__name__)
+        return error_response(500, "INTERNAL_ERROR", "Unexpected server error.")
+
     @app.exception_handler(SQLAlchemyError)
     async def persistence_error(_: Request, exc: SQLAlchemyError) -> JSONResponse:
         logger.error("persistence_error", error=type(exc).__name__)
