@@ -21,30 +21,31 @@ flowchart TD
     H --> L[Structured trace events]
 ```
 
-## Planned modules
+## Modules
 
 | File | Owns | Boundary |
 | --- | --- | --- |
-| app/config.py | Typed settings from the environment | Secrets never logged or returned |
-| app/tools.py | Tool schemas, fixture loading, mock handlers | Cannot grant approval |
-| app/registry.py | Tool registry, argument and result validation | Dispatches registered names only |
-| app/providers.py | Decision contract, ScriptedProvider, RuleBasedProvider | Returns one normalized decision |
-| app/openai_provider.py | OpenAI request and response mapping | Credentials stay inside the adapter |
-| app/harness.py | Loop, budgets, policy, transitions | No provider-specific messages |
-| app/retry.py | Bounded retries, timeouts, budget clock | Never retries permanent errors or writes |
-| app/db.py | SQLAlchemy models, engine, sessions | No transaction open across model or tool calls |
-| app/repository.py | Run, step and approval persistence | Guarded state transitions |
-| app/approvals.py | Decisions and the incident commit | The only caller of the incident handler |
-| app/api.py | HTTP schemas, status codes, RunResponse | Delegates business rules |
-| app/observability.py | Structured logging and redaction | Omits credentials and incident text |
-| app/main.py | App factory and startup recovery | Single worker |
+| app/config.py | Typed settings from the environment | Secrets held as `SecretStr` |
+| app/schemas.py | Pydantic contracts for tools, decisions and the API | Strict models reject unknown fields |
+| app/tools/implementations.py | Fixture loading, mock read tools, the incident write | The write runs only inside the approval transaction |
+| app/tools/registry.py | Allowlist of three tools with input and output models | Dispatches registered names only |
+| app/tools/executor.py | Budget, timeouts, bounded retries, output validation | Never retries permanent errors or writes |
+| app/llm/provider.py | Provider contract, decision parsing, OpenAI provider | Credentials stay inside the adapter |
+| app/llm/mock.py | ScriptedProvider for tests, RuleBasedProvider for demos | Returns one raw decision |
+| app/agent/state.py | AgentState, ExecutionStep, statuses, termination reasons | Plain dataclasses |
+| app/agent/harness.py | The loop and its transitions | No provider-specific messages |
+| app/agent/policy.py | Loop guards and the approval transaction | The only caller of the incident write |
+| app/agent/prompts.py | System prompt and untrusted-observation formatting | Caps observation size |
+| app/database.py | SQLAlchemy models, SQLite setup, checkpoints, recovery | No transaction open across model or tool calls |
+| app/api/runs.py, app/api/approvals.py | HTTP routes and response mapping | Delegate business rules |
+| app/main.py | App factory, startup recovery, logging, error envelopes | Single worker |
 
 ## Design choices
 
 - Python 3.12, FastAPI and Pydantic provide typed HTTP and tool contracts. A small custom loop exposes the exact points where limits and policy apply.
-- The harness and tool handlers are async, so timeouts use `asyncio.wait_for`. Persistence uses synchronous SQLAlchemy sessions with short transactions. Async code calls them through `asyncio.to_thread`. Purely synchronous routes run in FastAPI's thread pool.
+- The harness and tool handlers are async, so timeouts use `asyncio.wait_for`. Persistence uses synchronous SQLAlchemy sessions with short transactions. The harness checkpoints through `asyncio.to_thread`. Database-only routes are plain `def` routes, which FastAPI runs in its thread pool.
 - SQLite runs in WAL mode with a busy timeout. Decision transactions start with `BEGIN IMMEDIATE`, so concurrent decisions queue for the write lock instead of failing on a lock upgrade. Constraints, not process locks, guarantee one incident per approval.
-- One uvicorn worker without reload. The container publishes the port on `127.0.0.1` only, because the approval route has no authentication.
+- One uvicorn worker without reload (`uvicorn app.main:create_app --factory`). The container publishes the port on `127.0.0.1` only, because the approval route has no authentication.
 - A request runs until a terminal state or an approval pause. The API returns the draft immediately at that boundary. A decision is a new request, so human review occupies no open connection.
 - ScriptedProvider replays fixed decisions for tests. RuleBasedProvider derives decisions from the objective and prior observations for offline demos and Postman. OpenAIProvider serves live mode. All three return the same normalized decision.
 - Local keyword search keeps results reproducible. Semantic retrieval would require separate relevance tests.

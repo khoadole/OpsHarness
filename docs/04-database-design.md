@@ -1,6 +1,6 @@
 # Database design
 
-Use SQLite with foreign keys, WAL journal mode and a busy timeout on every connection. Store timestamps in UTC and IDs as server-generated UUID strings. Validate JSON fields against application schemas before writing them.
+Use SQLite with foreign keys, WAL journal mode and a 5 s busy timeout on every connection (`app/database.py`). Write transactions start with `BEGIN IMMEDIATE`, so writers queue for the lock instead of failing on a lock upgrade. Pure reads use a plain `BEGIN` and run concurrently with a writer under WAL. Store timestamps as UTC and return them timezone-aware. IDs are server-generated prefixed UUIDs such as `run_…`, `step_…`, `apr_…` and `inc_…`. JSON columns hold model-validated data only. `call_id` keeps the provider's tool-call ID, so the OpenAI conversation can be rebuilt from stored steps.
 
 ```mermaid
 erDiagram
@@ -13,7 +13,7 @@ erDiagram
 | Table | Fields | Constraints |
 | --- | --- | --- |
 | agent_runs | id, objective, status, step_count, active_ms, result_json, termination_reason, created_at, updated_at | PK id, status in run states, nonnegative counters |
-| execution_steps | id, run_id, ordinal, decision_json, tool_name, args_json, observation_json, error_code, llm_attempts, tool_attempts, duration_ms, input_tokens, output_tokens, created_at | PK id, FK run_id, unique (run_id, ordinal) |
+| execution_steps | id, run_id, ordinal, decision_json, tool_name, args_json, call_id, observation_json, error_code, llm_attempts, tool_attempts, duration_ms, input_tokens, output_tokens, created_at | PK id, FK run_id, unique (run_id, ordinal) |
 | approvals | id, run_id, step_id, payload_json, status, created_at, expires_at, decided_at | PK id, FK run_id, unique FK step_id, status in PENDING, APPROVED, REJECTED, EXPIRED |
 | incidents | id, approval_id, title, description, severity, created_at | PK id, unique FK approval_id, severity in P1–P4 |
 
@@ -23,7 +23,7 @@ The approval row stores the validated draft as canonical JSON. After insert, onl
 
 1. **Reserve a step.** Insert the step with the next ordinal and increment `step_count` in one transaction. Finalize the step after the external call. No transaction stays open during model or tool calls.
 2. **Pause.** Commit the draft step, the PENDING approval and WAITING_APPROVAL together. Return the draft only after commit.
-3. **Decide.** Use one `BEGIN IMMEDIATE` transaction and check in this order:
+3. **Decide** (`app/agent/policy.py:decide_approval`). Use one `BEGIN IMMEDIATE` transaction and check in this order:
    1. Load the approval by `id` and `run_id`. Return 404 if absent.
    2. Already APPROVED or REJECTED: return the current run for the same decision, or 409 for a different one. Already EXPIRED: return 410.
    3. If now ≥ `expires_at`, mark the approval and run EXPIRED, commit and return 410.

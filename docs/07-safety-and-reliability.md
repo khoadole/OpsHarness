@@ -18,7 +18,7 @@ The local demo assumes one trusted operator. Approval IDs identify records and d
 | --- | --- | --- |
 | LLM_PROVIDER | mock | `mock` (RuleBasedProvider) or `openai` |
 | OPENAI_API_KEY | unset | Required only for live mode, never logged |
-| OPENAI_MODEL | gpt-4o-mini | Live model; confirm availability in the OpenAI phase |
+| OPENAI_MODEL | gpt-5-mini | Live model; any chat-completions model with tool calling |
 | DATABASE_URL | sqlite:///./agent.db | Local database |
 | DATA_DIR | data | Fixture directory |
 | MAX_AGENT_STEPS | 10 | Decision cap per run |
@@ -32,7 +32,7 @@ The local demo assumes one trusted operator. Approval IDs identify records and d
 ## Failure policy
 
 - **Time.** Measure active time with a monotonic clock and persist elapsed time at checkpoints. Pause the active clock during review, and check UTC expiry independently. Clamp every timeout and backoff to the remaining budget.
-- **Retries.** One small in-house helper with an injectable clock and sleep. It retries transient read or model transport errors, rate limits and temporary server failures with exponential backoff and jitter. Disable SDK retries. Never retry invalid input, missing services or the incident write automatically.
+- **Retries.** One small in-house helper (`with_retries` in `app/tools/executor.py`) with an injectable clock and sleep. Backoff is 0.2 s × 2^(n-1), plus up to 0.2 s of jitter. It retries transient read or model transport errors, rate limits and temporary server failures with exponential backoff and jitter. Disable SDK retries. Never retry invalid input, missing services or the incident write automatically.
 - **Exhausted retries.** For a read, the model receives a TOOL_UNAVAILABLE observation. For the model itself, the run ends FAILED with LLM_UNAVAILABLE, or LIMIT_EXCEEDED with TIME_LIMIT if the budget ran out.
 - **Invalid decisions.** Permit one correction turn for a malformed decision, unknown tool or invalid arguments, and count it as a step. A second consecutive invalid decision ends the run FAILED with INVALID_DECISIONS.
 - **Invalid output.** Reject malformed tool output before it becomes an observation. Return typed errors to the model. Never infer a healthy service from missing data.
@@ -41,7 +41,7 @@ The local demo assumes one trusted operator. Approval IDs identify records and d
 
 ## Observability
 
-Emit run_started, decision_received, tool_attempt, approval_requested, approval_decided and run_finished events as applicable. Correlate them by run ID and step ordinal. Include duration, attempt number, error code, termination reason and token counts when available, and store token counts on the step row. Omit credentials, raw prompts, incident descriptions and private reasoning.
+Emit run_started, llm_attempt, decision_received, decision_rejected, tool_attempt, tool_result, approval_requested, approval_decided, run_finished and http_request events as applicable. Logs are JSON lines on stdout. A final processor redacts the configured API key, any `sk-…` token and sensitive keys. Correlate them by run ID and step ordinal. Include duration, attempt number, error code, termination reason and token counts when available, and store token counts on the step row. Omit credentials, raw prompts, incident descriptions and private reasoning.
 
 ```json
 {"event":"tool_attempt","run_id":"run_01","step":1,"tool":"get_service_status","attempt":1,"duration_ms":125,"outcome":"success"}

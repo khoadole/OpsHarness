@@ -35,4 +35,24 @@ Register each tool with a unique name, an approval flag, strict input and output
 
 ## Publication checks
 
-Validate every line, every unique ID and every scenario reference. Include empty search results, unknown services and adversarial runbook text. Package each file as a separate Hugging Face dataset configuration. Document generation, field units, synthetic origin, license and limitations. Pin the released revision, and keep matching local copies for offline tests.
+`tests/test_fixtures.py` validates every line, every unique ID and every scenario reference. The data includes empty search results, unknown services and adversarial runbook text. `data/README.md` is the Hugging Face dataset card. It declares each file as a separate configuration and documents generation, field units, synthetic origin, license and limitations.
+
+## Publishing to Hugging Face
+
+The dataset has not been published yet. To publish it, with the `hf` CLI from `huggingface_hub`:
+
+```bash
+uvx --from huggingface_hub hf auth login
+uvx --from huggingface_hub hf repo create <namespace>/opsharness-ops-dataset --repo-type dataset
+uvx --from huggingface_hub hf upload <namespace>/opsharness-ops-dataset data . --repo-type dataset \
+  --include "*.jsonl" --include "README.md"
+```
+
+After publishing:
+
+1. Open the dataset page while signed out and check that the three configurations load in the viewer.
+2. Record the commit hash shown on the Files tab as the pinned revision.
+3. Replace the placeholder in the card's loading example with the repository ID.
+4. Link the dataset from the project README.
+
+The local `data/` copy stays the source of truth for offline tests.

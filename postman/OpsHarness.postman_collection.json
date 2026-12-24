@@ -1,0 +1,627 @@
+{
+  "info": {
+    "name": "OpsHarness",
+    "description": "Offline walkthrough of the OpsHarness API in mock mode: investigation, execution history, approval, idempotent replay and rejection. Run the requests in order against a running server.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000"
+    },
+    {
+      "key": "baseline_incidents",
+      "value": ""
+    },
+    {
+      "key": "healthy_run_id",
+      "value": ""
+    },
+    {
+      "key": "run_id",
+      "value": ""
+    },
+    {
+      "key": "approval_id",
+      "value": ""
+    },
+    {
+      "key": "incident_id",
+      "value": ""
+    },
+    {
+      "key": "reject_run_id",
+      "value": ""
+    },
+    {
+      "key": "reject_approval_id",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Health check",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"database reachable\", () => pm.expect(pm.response.json().status).to.eql(\"ok\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/health",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "health"
+          ]
+        },
+        "description": ""
+      }
+    },
+    {
+      "name": "2. Incident count baseline",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set(\"baseline_incidents\", pm.response.json().length);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/v1/incidents",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "incidents"
+          ]
+        },
+        "description": ""
+      }
+    },
+    {
+      "name": "3. Healthy service investigation",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+              "const run = pm.response.json();",
+              "pm.test(\"completed without an incident\", () => {",
+              "  pm.expect(run.status).to.eql(\"COMPLETED\");",
+              "  pm.expect(run.termination_reason).to.eql(\"FINAL_ANSWER\");",
+              "  pm.expect(run.result.incident).to.eql(null);",
+              "});",
+              "pm.collectionVariables.set(\"healthy_run_id\", run.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/runs",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "runs"
+          ]
+        },
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"objective\": \"Check inventory-service.\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "4. Degraded service investigation",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+              "const run = pm.response.json();",
+              "pm.test(\"paused for approval with a P2 draft\", () => {",
+              "  pm.expect(run.status).to.eql(\"WAITING_APPROVAL\");",
+              "  pm.expect(run.approval.status).to.eql(\"PENDING\");",
+              "  pm.expect(run.approval.tool).to.eql(\"create_incident\");",
+              "  pm.expect(run.approval.payload.severity).to.eql(\"P2\");",
+              "  pm.expect(run.result).to.eql(null);",
+              "});",
+              "pm.collectionVariables.set(\"run_id\", run.id);",
+              "pm.collectionVariables.set(\"approval_id\", run.approval.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/runs",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "runs"
+          ]
+        },
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"objective\": \"Check payment-service and open an incident if it is unhealthy.\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "5. Get run",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"still waiting\", () => pm.expect(pm.response.json().status).to.eql(\"WAITING_APPROVAL\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/v1/runs/{{run_id}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "runs",
+            "{{run_id}}"
+          ]
+        },
+        "description": ""
+      }
+    },
+    {
+      "name": "6. Execution history",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+              "const steps = pm.response.json();",
+              "pm.test(\"three ordered steps\", () => {",
+              "  pm.expect(steps.map(s => s.ordinal)).to.eql([1, 2, 3]);",
+              "  pm.expect(steps.map(s => s.tool_name)).to.eql([\"get_service_status\", \"search_knowledge_base\", \"create_incident\"]);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/v1/runs/{{run_id}}/steps",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "runs",
+            "{{run_id}}",
+            "steps"
+          ]
+        },
+        "description": ""
+      }
+    },
+    {
+      "name": "7. No incident before approval",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const baseline = Number(pm.collectionVariables.get(\"baseline_incidents\"));",
+              "pm.test(\"incident count unchanged\", () => pm.expect(pm.response.json().length).to.eql(baseline));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/v1/incidents",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "incidents"
+          ]
+        },
+        "description": ""
+      }
+    },
+    {
+      "name": "8. Approve incident",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+              "const run = pm.response.json();",
+              "pm.test(\"incident created from the stored draft\", () => {",
+              "  pm.expect(run.status).to.eql(\"COMPLETED\");",
+              "  pm.expect(run.termination_reason).to.eql(\"INCIDENT_CREATED\");",
+              "  pm.expect(run.result.incident.approval_id).to.eql(pm.collectionVariables.get(\"approval_id\"));",
+              "});",
+              "pm.collectionVariables.set(\"incident_id\", run.result.incident.incident_id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/runs/{{run_id}}/approvals/{{approval_id}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "runs",
+            "{{run_id}}",
+            "approvals",
+            "{{approval_id}}"
+          ]
+        },
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"decision\": \"approve\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "9. Replay approval (idempotent)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"same incident returned\", () => {",
+              "  pm.expect(pm.response.json().result.incident.incident_id).to.eql(pm.collectionVariables.get(\"incident_id\"));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/runs/{{run_id}}/approvals/{{approval_id}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "runs",
+            "{{run_id}}",
+            "approvals",
+            "{{approval_id}}"
+          ]
+        },
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"decision\": \"approve\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "10. Incident listing after approval",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const baseline = Number(pm.collectionVariables.get(\"baseline_incidents\"));",
+              "const incidents = pm.response.json();",
+              "pm.test(\"exactly one new incident\", () => pm.expect(incidents.length).to.eql(baseline + 1));",
+              "pm.test(\"listed incident matches receipt\", () => {",
+              "  pm.expect(incidents.map(i => i.incident_id)).to.include(pm.collectionVariables.get(\"incident_id\"));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/v1/incidents",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "incidents"
+          ]
+        },
+        "description": ""
+      }
+    },
+    {
+      "name": "11. Second degraded run (for rejection)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+              "const run = pm.response.json();",
+              "pm.test(\"paused for approval\", () => pm.expect(run.status).to.eql(\"WAITING_APPROVAL\"));",
+              "pm.collectionVariables.set(\"reject_run_id\", run.id);",
+              "pm.collectionVariables.set(\"reject_approval_id\", run.approval.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/runs",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "runs"
+          ]
+        },
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"objective\": \"Check checkout-service and open an incident if it is down.\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "12. Reject incident",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+              "const run = pm.response.json();",
+              "pm.test(\"rejected without a result\", () => {",
+              "  pm.expect(run.status).to.eql(\"REJECTED\");",
+              "  pm.expect(run.termination_reason).to.eql(\"APPROVAL_REJECTED\");",
+              "  pm.expect(run.result).to.eql(null);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/runs/{{reject_run_id}}/approvals/{{reject_approval_id}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "runs",
+            "{{reject_run_id}}",
+            "approvals",
+            "{{reject_approval_id}}"
+          ]
+        },
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"decision\": \"reject\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "13. Approve after rejection is refused",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status 409\", () => pm.response.to.have.status(409));",
+              "pm.test(\"conflict error envelope\", () => pm.expect(pm.response.json().error.code).to.eql(\"DECISION_CONFLICT\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/runs/{{reject_run_id}}/approvals/{{reject_approval_id}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "runs",
+            "{{reject_run_id}}",
+            "approvals",
+            "{{reject_approval_id}}"
+          ]
+        },
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"decision\": \"approve\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "14. Incident listing after rejection",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const baseline = Number(pm.collectionVariables.get(\"baseline_incidents\"));",
+              "pm.test(\"rejection created nothing\", () => pm.expect(pm.response.json().length).to.eql(baseline + 1));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/v1/incidents",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "incidents"
+          ]
+        },
+        "description": ""
+      }
+    }
+  ]
+}

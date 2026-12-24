@@ -1,6 +1,6 @@
 # Test strategy
 
-These cases define planned acceptance tests. No results are claimed. Use pytest, pytest-asyncio, an isolated temporary SQLite file, ScriptedProvider, an injectable clock and tool spies. Fail the offline suite on unexpected network access. Tests land in the phase listed, so the suite grows with the code.
+These cases define the acceptance tests, all implemented under `tests/`. Observed results are recorded in the [technical report](report.md). The suite uses pytest, pytest-asyncio, an isolated temporary SQLite file per test, ScriptedProvider, a fake clock and tool spies. An autouse fixture blocks socket connections and DNS, so unexpected network access fails the run. The Phase column records when each test was written.
 
 | ID | Phase | Stimulus | Required assertion |
 | --- | --- | --- | --- |
@@ -41,4 +41,23 @@ These cases define planned acceptance tests. No results are claimed. Use pytest,
 
 For T22, use separate database connections and synchronize the requests before the conditional update. Inspect the incident count independently of the responses. Repeat with a forced rollback between insertion and run completion. The approval must stay PENDING with zero incidents, and a retry must succeed.
 
-Run unit and API tests in CI. Keep the live provider smoke test opt-in. Record commands, tested revision and observed results in the release report.
+## Where each test lives
+
+| File | Covers |
+| --- | --- |
+| tests/test_config.py | Settings defaults, overrides and validation |
+| tests/test_fixtures.py | T33 |
+| tests/test_tools.py | T27, T34 |
+| tests/test_registry.py | T05–T07 at the registry level, approval-gated dispatch |
+| tests/test_harness.py | T03–T06, T12, T14, T17, T31 |
+| tests/test_safeguards.py | T07, T10–T16, T25–T27, backoff and checkpoints |
+| tests/test_database.py | T08, T09, T28, T29, constraints, persisted limits, non-blocking reads |
+| tests/test_approvals.py | T17–T22, T30, rollback and uncertain commit |
+| tests/test_scenarios.py | T32 |
+| tests/test_openai_provider.py | OpenAI normalization, history rebuild, error classification (fake client) |
+| tests/test_api.py | T01, T02, T09, T20, T21, T23, HTTP concurrency, trace events |
+| tests/test_live_openai.py | Opt-in live smoke test (`OPENAI_LIVE_TEST=1`, paid) |
+
+T24 is the Postman collection run against a live mock server.
+
+CI runs unit and API tests. The live provider smoke test stays opt-in.

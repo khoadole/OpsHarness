@@ -1,10 +1,10 @@
 # HTTP API specification
 
-Proposed base URL `http://localhost:8000`. All bodies use JSON. IDs below are shortened for readability. Bind the demo to localhost. The approval route assumes a trusted local operator and is never exposed as an LLM tool.
+Base URL `http://localhost:8000`. Interactive OpenAPI docs are served at `/docs`. All bodies use JSON. IDs below are shortened for readability. Bind the demo to localhost. The approval route assumes a trusted local operator and is never exposed as an LLM tool.
 
 | Method | Path | Success |
 | --- | --- | --- |
-| GET | /health | 200 readiness, including a database check |
+| GET | /health | 200 `{"status":"ok","provider":"mock"}` after a database check, otherwise 503 |
 | POST | /api/v1/runs | 201 RunResponse, including paused or failed runs |
 | GET | /api/v1/runs/{id} | 200 RunResponse |
 | GET | /api/v1/runs/{id}/steps | 200 steps ordered by ordinal |
@@ -79,9 +79,9 @@ Use an envelope such as `{"error":{"code":"APPROVAL_EXPIRED","message":"Start a 
 | 422 | VALIDATION_ERROR | Invalid body, including extra fields |
 | 503 | PERSISTENCE_UNAVAILABLE | Write rolled back. The approval is still PENDING and may be retried |
 
-## Postman collection plan
+## Postman collection
 
-Set collection variable `base_url`. Check health and record the starting incident count. Start the reference run, assert WAITING_APPROVAL and save the IDs.
+`postman/OpsHarness.postman_collection.json` (v2.1) implements this flow with test scripts. Set collection variable `base_url`. Check health and record the starting incident count. Start the reference run, assert WAITING_APPROVAL and save the IDs.
 
 ```javascript
 const run = pm.response.json();
@@ -89,4 +89,4 @@ pm.collectionVariables.set("run_id", run.id);
 pm.collectionVariables.set("approval_id", run.approval.id);
 ```
 
-Inspect steps and confirm no new incident. Approve manually, replay approval and verify exactly one new incident. Start a fresh run before testing rejection. Verify the incident count stays unchanged. Export the collection without credentials.
+Inspect steps and confirm no new incident. Approve, replay the approval and verify exactly one new incident. Start a fresh run before testing rejection, confirm that a later approval returns 409, and verify the incident count stays unchanged. The collection contains no credentials. Run it in order with the Collection Runner or `npx newman run postman/OpsHarness.postman_collection.json`.
