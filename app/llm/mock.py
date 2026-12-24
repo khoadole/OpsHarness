@@ -85,7 +85,7 @@ def next_decision(state: AgentState) -> dict[str, Any]:
     if search is None:
         return tool_call("search_knowledge_base", query=f"{service} {status['status']}")
 
-    titles = _runbook_titles(search) or "none found"
+    titles = _runbook_titles(search, mentioning=service) or "none found"
     if "incident" not in objective:
         return final(f"{metrics} Relevant runbooks: {titles}.")
     return tool_call(
@@ -111,6 +111,10 @@ def _last_observation(state: AgentState, tool: str) -> dict[str, Any] | None:
     return None
 
 
-def _runbook_titles(search: dict[str, Any]) -> str:
-    hits = search.get("results", [])[:3]
-    return "; ".join(f"{hit['id']} {hit['title']}" for hit in hits)
+def _runbook_titles(search: dict[str, Any], mentioning: str | None = None) -> str:
+    hits = [
+        hit
+        for hit in search.get("results", [])
+        if mentioning is None or mentioning in hit["excerpt"].lower()
+    ]
+    return "; ".join(f"{hit['id']} {hit['title']}" for hit in hits[:3])
