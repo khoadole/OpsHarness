@@ -16,7 +16,7 @@ The agent loop is plain Python, with no agent framework. It runs fully offline b
 | Read the design and results (2–3 pages) | [Technical report](docs/report.md) |
 | See components, database and API in detail | [Architecture](docs/architecture.md) |
 | See how it is tested, offline and with a real model | [Evaluation](docs/evaluation.md) |
-| Inspect the mock dataset | [Dataset card](data/README.md) |
+| Inspect the mock dataset | [Hugging Face dataset](https://huggingface.co/datasets/khoadole/opsharness-dataset) and its [card](data/README.md) |
 
 ## Quick start
 
@@ -155,16 +155,13 @@ Run IDs and approval IDs are saved in collection variables.
 - 10 services across the healthy, degraded and down states;
 - 12 end-to-end scenarios.
 
-`data/README.md` is the Hugging Face dataset card, with one configuration per file. To publish it:
+**Published dataset:** <https://huggingface.co/datasets/khoadole/opsharness-dataset>. It is pinned at revision `cdcb55b2fecdc3be7c997aded01730ff638cfe53` and has three configurations: `knowledge_base`, `services` and `scenarios`. `data/README.md` is its dataset card, and the local `data/` copy stays the source of truth for offline tests. To republish after a change:
 
 ```bash
 uvx --from huggingface_hub hf auth login
-uvx --from huggingface_hub hf repo create <namespace>/opsharness-ops-dataset --repo-type dataset
-uvx --from huggingface_hub hf upload <namespace>/opsharness-ops-dataset data . --repo-type dataset \
+uvx --from huggingface_hub hf upload khoadole/opsharness-dataset data . --repo-type dataset \
   --include "*.jsonl" --include "README.md"
 ```
-
-Then check the dataset page while signed out, and put its link here and in the card's loading example.
 
 ## Limitations
 

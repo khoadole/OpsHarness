@@ -91,7 +91,7 @@ Use these fixtures for unit tests, demos and regression checks of agent control 
 ```python
 from datasets import load_dataset
 
-runbooks = load_dataset("<namespace>/<dataset-name>", "knowledge_base", split="train")
+runbooks = load_dataset("khoadole/opsharness-dataset", "knowledge_base", split="train")
+services = load_dataset("khoadole/opsharness-dataset", "services", split="train")
+scenarios = load_dataset("khoadole/opsharness-dataset", "scenarios", split="train")
 ```
-
-Replace the placeholder with the published repository ID.

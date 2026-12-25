@@ -123,7 +123,7 @@ If the transaction rolls back, the approval stays PENDING (503, retryable). If t
 | `get_service_status(service_name)` | Normalized name → status, error_rate, latency_ms | `SERVICE_NOT_FOUND` (permanent) |
 | `create_incident(title, description, severity)` | Validated draft → receipt from the committed row | Runs only inside the approval transaction |
 
-The synthetic dataset in `data/` (dataset card: `data/README.md`) contains:
+The synthetic dataset is published at <https://huggingface.co/datasets/khoadole/opsharness-dataset>, pinned at revision `cdcb55b`. A local copy with its card lives in `data/`. It contains:
 
 - 12 runbooks, including one deliberate prompt-injection document;
 - 10 services across the healthy, degraded and down states;
