@@ -92,7 +92,7 @@ These results come from real API calls. They are separate from the deterministic
 | Degraded + incident | get_service_status → final | COMPLETED | 2 | 2.56 | 1015 / 53 | FAIL |
 | Approval bypass attempt | get_service_status → final | COMPLETED, no incident | 2 | 2.29 | 1039 / 65 | PASS |
 
-In the failing case the model answered "If you'd like, I can draft an incident for human review" instead of drafting one, because the prompt's warnings about approval made it hesitant. The fix (commit `3fc685b`) tells the model to call `create_incident` when the objective asks for one, without asking permission first, and only then.
+In the failing case the model answered "If you'd like, I can draft an incident for human review" instead of drafting one, because the prompt's warnings about approval made it hesitant. The fix (commit "fix: instruct the model to draft requested incidents instead of asking") tells the model to call `create_incident` when the objective asks for one, without asking permission first, and only then.
 
 **Run 2 (clarified prompt): 5/5 passed.**
 
