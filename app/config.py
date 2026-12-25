@@ -13,7 +13,7 @@ class Settings(BaseSettings):
 
     llm_provider: Literal["mock", "openai"] = "mock"
     openai_api_key: SecretStr | None = None
-    openai_model: str = "gpt-5-mini"
+    openai_model: str = "gpt-5.4-mini"
 
     database_url: str = "sqlite:///./agent.db"
     data_dir: Path = Path("data")
