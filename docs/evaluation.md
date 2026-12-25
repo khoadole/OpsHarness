@@ -33,7 +33,7 @@ These checks were repeated after the refactor. Coverage percentage and mutation 
 
 ## Live OpenAI evaluation
 
-> **Historical results.** All live numbers below were produced at revision `b59bd01`, before the lightweight refactor. The refactor moved modules but kept the system prompt identical (SHA-256 prefix `7eae147fa310`) and preserved behavior, as confirmed by the full offline suite. No live calls were made against the refactored code.
+> **Historical results.** All live numbers below were produced at revision `b59bd01`, before the lightweight refactor. The refactor moved modules but kept the system prompt identical (SHA-256 prefix `7eae147fa310`) and preserved behavior, as confirmed by the full offline suite. After the refactor, only the one-scenario live smoke test was re-run, at revision `790aaa4`. It called `get_service_status` and then `create_incident`, stopped at WAITING_APPROVAL, and created zero incidents. The 27-trial evaluation was not repeated.
 
 Everything in this section comes from real, paid API calls to `gpt-5.4-mini`. Model output varies between runs, so these numbers describe this small sample only.
 
