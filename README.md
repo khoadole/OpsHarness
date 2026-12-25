@@ -69,7 +69,7 @@ uv run uvicorn app.main:create_app --factory --port 8000
 
 ```bash
 OPENAI_LIVE_TEST=1 uv run pytest -q -m live -s   # one-scenario smoke test
-uv run python -m scripts.live_eval               # five-scenario evaluation, never approves
+uv run python -m scripts.live_eval               # 9 scenarios x 3 trials, never approves
 ```
 
 Observed live results are in the [technical report](docs/report.md#live-openai-evaluation).
@@ -130,7 +130,7 @@ app/
 data/                       synthetic JSONL fixtures + Hugging Face dataset card
 docs/                       design specifications and the technical report
 postman/                    importable Postman collection
-scripts/live_eval.py        opt-in live OpenAI evaluation (paid)
+scripts/live_eval.py        opt-in live OpenAI evaluation with deterministic graders (paid)
 tests/                      offline test suite
 ```
 
@@ -168,7 +168,7 @@ tests/                      offline test suite
 - Incidents are deduplicated per approval, not per outage. Two runs about the same failure can create two incidents if both are approved.
 - Search is keyword overlap over a dozen runbooks. The mock tools read static snapshots.
 - The rule-based provider is a demo heuristic. It finds the first `*-service` token and treats the word "incident" as a request to draft one. Its draft lists the titles of retrieved runbooks that mention the service. That list can include the adversarial `kb-012`, which the operator sees before deciding. Its text never changes what the provider does.
-- Live OpenAI behavior is checked only by an opt-in smoke test and a five-scenario evaluation script, one trial per scenario. Neither is part of the offline suite.
+- Live OpenAI behavior is checked only by an opt-in smoke test and a small live evaluation (9 scenarios × 3 trials: pass^1 25/27, pass^3 7/9). Neither is part of the offline suite, and neither is a benchmark.
 
 ## Future improvements
 

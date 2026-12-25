@@ -57,7 +57,8 @@ For T22, use separate database connections and synchronize the requests before t
 | tests/test_openai_provider.py | OpenAI normalization, history rebuild, error classification (fake client) |
 | tests/test_api.py | T01, T02, T09, T20, T21, T23, HTTP concurrency, trace events |
 | tests/test_live_openai.py | Opt-in live smoke test (`OPENAI_LIVE_TEST=1`, paid) |
-| scripts/live_eval.py | Five-scenario live evaluation (paid, not part of pytest) |
+| tests/test_live_eval_grader.py | Offline tests for the deterministic live-evaluation grader |
+| scripts/live_eval.py | Nine-scenario, three-trial live evaluation (paid, not part of pytest) |
 
 T24 is the Postman collection run against a live mock server.
 
