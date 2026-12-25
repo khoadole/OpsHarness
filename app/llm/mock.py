@@ -37,8 +37,6 @@ class ScriptedProvider:
         item = self._script.pop(0)
         if isinstance(item, BaseException):
             raise item
-        if isinstance(item, ProviderReply):
-            return item
         return ProviderReply(raw=item, call_id=f"call_{state.step_count}")
 
 
