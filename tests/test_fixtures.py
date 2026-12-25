@@ -8,7 +8,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas import Severity
-from app.tools.implementations import Fixtures, load_fixtures, read_jsonl
+from app.tools.registry import Fixtures, load_fixtures, read_jsonl
 from tests.conftest import DATA_DIR
 
 SERVICE_TOKEN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*-service")

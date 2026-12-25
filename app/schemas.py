@@ -28,6 +28,12 @@ class ErrorCode(StrEnum):
     TIME_LIMIT = "TIME_LIMIT"
 
 
+INVALID_DECISION_CODES = frozenset(
+    {ErrorCode.INVALID_DECISION, ErrorCode.UNKNOWN_TOOL, ErrorCode.INVALID_ARGUMENTS}
+)
+"""Rejections that count toward the one-correction limit."""
+
+
 class StrictModel(BaseModel):
     """Rejects unknown fields and strips surrounding whitespace from strings."""
 

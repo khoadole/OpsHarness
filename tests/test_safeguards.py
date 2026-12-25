@@ -7,15 +7,20 @@ from typing import Any
 import pytest
 
 from app.agent.harness import Harness
-from app.agent.prompts import MAX_OBSERVATION_CHARS, correction_message, format_observation
 from app.agent.state import AgentState, RunStatus, TerminationReason
 from app.config import Settings
 from app.llm.mock import ScriptedProvider, final, tool_call
-from app.llm.provider import ProviderError, ProviderReply
+from app.llm.provider import (
+    MAX_OBSERVATION_CHARS,
+    ProviderError,
+    ProviderReply,
+    correction_message,
+    format_observation,
+)
 from app.schemas import ErrorCode, ServiceStatusInput
 from app.tools import registry
 from app.tools.executor import Budget, BudgetExhausted, RetriesExhausted, with_retries
-from app.tools.implementations import Fixtures, ToolError, get_service_status
+from app.tools.registry import Fixtures, ToolError, get_service_status
 from tests.conftest import new_state
 
 

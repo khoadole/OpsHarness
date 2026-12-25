@@ -25,7 +25,7 @@ from app.agent.state import AgentState, ApprovalStatus, RunStatus, TerminationRe
 from app.config import Settings
 from app.database import Database, IncidentRow
 from app.llm.mock import RuleBasedProvider, ScriptedProvider, final, tool_call
-from app.tools.implementations import Fixtures, create_incident
+from app.tools.registry import Fixtures, create_incident
 from tests.conftest import new_state
 
 DEGRADED = "Check payment-service and open an incident if it is unhealthy."

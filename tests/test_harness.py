@@ -11,7 +11,7 @@ from app.config import Settings
 from app.llm.mock import RuleBasedProvider, ScriptedProvider, final, tool_call
 from app.schemas import ErrorCode, IncidentDraft
 from app.tools import registry
-from app.tools.implementations import Fixtures
+from app.tools.registry import Fixtures
 from tests.conftest import new_state
 
 

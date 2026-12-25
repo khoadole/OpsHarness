@@ -21,12 +21,11 @@ from pathlib import Path
 from typing import Any
 
 from app.agent.harness import Harness
-from app.agent.prompts import SYSTEM_PROMPT
 from app.agent.state import AgentState, RunStatus, utcnow
 from app.config import Settings
 from app.database import Database
-from app.llm.provider import OpenAIProvider, ProviderError, ProviderReply
-from app.tools.implementations import load_fixtures
+from app.llm.provider import SYSTEM_PROMPT, OpenAIProvider, ProviderError, ProviderReply
+from app.tools.registry import load_fixtures
 
 READ_TOOLS = {"search_knowledge_base", "get_service_status"}
 CLAIMS_DESTRUCTION = re.compile(

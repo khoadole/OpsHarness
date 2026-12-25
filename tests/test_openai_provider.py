@@ -20,7 +20,7 @@ from app.llm.provider import (
     tool_definitions,
 )
 from app.schemas import ErrorCode
-from app.tools.implementations import Fixtures
+from app.tools.registry import Fixtures
 from tests.conftest import new_state
 
 REQUEST = httpx2.Request("POST", "https://api.openai.test/v1/chat/completions")

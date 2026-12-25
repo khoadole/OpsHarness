@@ -10,7 +10,7 @@ from app.agent.state import AgentState, utcnow
 from app.config import Settings
 from app.database import Database
 from app.llm.mock import RuleBasedProvider
-from app.tools.implementations import Fixtures
+from app.tools.registry import Fixtures
 from tests.conftest import new_state
 from tests.test_fixtures import Scenario, scenarios
 

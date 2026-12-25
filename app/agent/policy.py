@@ -9,15 +9,11 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent.state import AgentState, ApprovalStatus, RunStatus, TerminationReason
 from app.database import ApprovalRow, Database, RunRow, execute_update, expire_approval
-from app.schemas import ErrorCode, IncidentDraft, RunResult
+from app.schemas import INVALID_DECISION_CODES, IncidentDraft, RunResult
 from app.tools.executor import Budget
-from app.tools.implementations import create_incident
+from app.tools.registry import create_incident
 
 logger = structlog.get_logger("opsharness.policy")
-
-INVALID_DECISION_CODES = frozenset(
-    {ErrorCode.INVALID_DECISION, ErrorCode.UNKNOWN_TOOL, ErrorCode.INVALID_ARGUMENTS}
-)
 
 
 def limit_reached(state: AgentState, max_steps: int, budget: Budget) -> TerminationReason | None:

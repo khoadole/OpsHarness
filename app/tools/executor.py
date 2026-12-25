@@ -1,17 +1,15 @@
-"""Dispatches validated read calls with timeouts, bounded retries and output validation."""
+"""Executes validated read calls with timeouts, bounded retries and output validation."""
 
 import asyncio
 import random
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
 from app.schemas import ErrorCode
-from app.tools.implementations import Fixtures, ToolError
-from app.tools.registry import ToolSpec, describe_validation_error
+from app.tools.registry import Fixtures, ToolError, ToolSpec, describe_validation_error
 
 Observation = dict[str, Any]
 AttemptHook = Callable[[int, int, str], None]
@@ -55,6 +53,10 @@ class RetriesExhausted(Exception):
         self.last_error = last_error
 
 
+class ApprovalRequired(Exception):
+    """Raised if anything tries to dispatch an approval-gated tool directly."""
+
+
 def is_retryable(exc: Exception) -> bool:
     """Timeouts and errors flagged `retryable=True` are transient; everything else is not."""
     return isinstance(exc, TimeoutError) or getattr(exc, "retryable", False) is True
@@ -86,7 +88,8 @@ async def with_retries[T](
             result = await asyncio.wait_for(operation(), timeout=min(attempt_timeout, remaining))
         except Exception as exc:
             outcome = "timeout" if isinstance(exc, TimeoutError) else type(exc).__name__
-            _report(on_attempt, attempt, budget.clock() - started, outcome)
+            if on_attempt:
+                on_attempt(attempt, int((budget.clock() - started) * 1000), outcome)
             if budget.expired():
                 raise BudgetExhausted from exc
             if not is_retryable(exc):
@@ -97,29 +100,19 @@ async def with_retries[T](
             if delay >= budget.remaining():
                 raise BudgetExhausted from exc
             await sleep(delay)
-            continue
-        _report(on_attempt, attempt, budget.clock() - started, "success")
-        return result
-
-
-def _report(hook: AttemptHook | None, attempt: int, seconds: float, outcome: str) -> None:
-    if hook is not None:
-        hook(attempt, int(seconds * 1000), outcome)
-
-
-class ApprovalRequired(Exception):
-    """Raised if anything tries to dispatch an approval-gated tool directly."""
-
-
-@dataclass(frozen=True)
-class ToolResult:
-    observation: Observation
-    error_code: str | None = None
-    attempts: int = 1
+        else:
+            if on_attempt:
+                on_attempt(attempt, int((budget.clock() - started) * 1000), "success")
+            return result
 
 
 def error_observation(code: str, message: str) -> Observation:
     return {"error": {"code": str(code), "message": message}}
+
+
+def error_code_of(observation: Observation | None) -> str | None:
+    error = (observation or {}).get("error")
+    return str(error["code"]) if isinstance(error, dict) else None
 
 
 async def execute_tool(
@@ -132,19 +125,15 @@ async def execute_tool(
     retries: int,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     on_attempt: AttemptHook | None = None,
-) -> ToolResult:
-    """Execute one read tool. Raises BudgetExhausted; every other failure is an observation."""
+) -> Observation:
+    """Execute one read tool and return its observation.
+
+    Raises BudgetExhausted when time runs out. Every other failure becomes a typed
+    error observation, so the model can react to missing evidence.
+    """
     handler = spec.handler
     if handler is None:
         raise ApprovalRequired(spec.name)
-    attempts = 0
-
-    def count(attempt: int, duration_ms: int, outcome: str) -> None:
-        nonlocal attempts
-        attempts = attempt
-        if on_attempt is not None:
-            on_attempt(attempt, duration_ms, outcome)
-
     try:
         output = await with_retries(
             lambda: handler(fixtures, args),
@@ -152,40 +141,36 @@ async def execute_tool(
             retries=retries,
             budget=budget,
             sleep=sleep,
-            on_attempt=count,
+            on_attempt=on_attempt,
         )
     except BudgetExhausted:
         raise
     except RetriesExhausted as exc:
         verb = "timed out" if isinstance(exc.last_error, TimeoutError) else "failed"
         message = f"{spec.name} {verb} after {exc.attempts} attempts; the evidence is unavailable."
-        return _error(ErrorCode.TOOL_UNAVAILABLE, message, attempts)
+        return error_observation(ErrorCode.TOOL_UNAVAILABLE, message)
     except ToolError as exc:
-        return _error(exc.code, exc.message, attempts)
+        return error_observation(exc.code, exc.message)
     except Exception:
-        return _error(ErrorCode.TOOL_ERROR, f"{spec.name} failed unexpectedly.", attempts)
-    return replace(validate_output(spec, args, output), attempts=attempts)
+        return error_observation(ErrorCode.TOOL_ERROR, f"{spec.name} failed unexpectedly.")
+    return validate_output(spec, args, output)
 
 
-def _error(code: str, message: str, attempts: int) -> ToolResult:
-    return ToolResult(error_observation(code, message), code, attempts)
-
-
-def validate_output(spec: ToolSpec, args: BaseModel, output: object) -> ToolResult:
+def validate_output(spec: ToolSpec, args: BaseModel, output: object) -> Observation:
     """Validate against the output schema; fields echoed from the input must match it."""
     raw = output.model_dump(mode="json") if isinstance(output, BaseModel) else output
     try:
         observation = spec.output_model.model_validate(raw).model_dump(mode="json")
     except ValidationError as exc:
-        return _invalid_output(spec, describe_validation_error(exc))
-    for key, expected in args.model_dump(mode="json").items():
-        if key in observation and observation[key] != expected:
-            return _invalid_output(spec, f"{key} does not match the request")
-    return ToolResult(observation)
-
-
-def _invalid_output(spec: ToolSpec, detail: str) -> ToolResult:
+        detail = describe_validation_error(exc)
+    else:
+        mismatched = [
+            key
+            for key, expected in args.model_dump(mode="json").items()
+            if key in observation and observation[key] != expected
+        ]
+        if not mismatched:
+            return observation
+        detail = f"{', '.join(mismatched)} does not match the request"
     message = f"{spec.name} returned invalid output ({detail})."
-    return ToolResult(
-        error_observation(ErrorCode.INVALID_TOOL_OUTPUT, message), ErrorCode.INVALID_TOOL_OUTPUT
-    )
+    return error_observation(ErrorCode.INVALID_TOOL_OUTPUT, message)

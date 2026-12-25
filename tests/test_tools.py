@@ -12,7 +12,7 @@ from app.schemas import (
     ServiceStatus,
     ServiceStatusInput,
 )
-from app.tools.implementations import (
+from app.tools.registry import (
     Fixtures,
     ToolError,
     get_service_status,

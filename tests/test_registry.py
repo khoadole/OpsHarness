@@ -6,9 +6,22 @@ import pytest
 from pydantic import BaseModel
 
 from app.schemas import ErrorCode, ServiceStatus, ServiceStatusInput
-from app.tools.executor import ApprovalRequired, Budget, ToolResult, execute_tool, validate_output
-from app.tools.implementations import Fixtures
-from app.tools.registry import REGISTRY, ToolCallError, ToolSpec, get_tool, validate_arguments
+from app.tools.executor import (
+    ApprovalRequired,
+    Budget,
+    Observation,
+    error_code_of,
+    execute_tool,
+    validate_output,
+)
+from app.tools.registry import (
+    REGISTRY,
+    Fixtures,
+    ToolCallError,
+    ToolSpec,
+    get_tool,
+    validate_arguments,
+)
 
 
 def status_spec(handler: Any) -> ToolSpec:
@@ -21,7 +34,7 @@ def status_spec(handler: Any) -> ToolSpec:
     )
 
 
-async def run_tool(spec: ToolSpec, args: BaseModel, fixtures: Fixtures) -> ToolResult:
+async def run_tool(spec: ToolSpec, args: BaseModel, fixtures: Fixtures) -> Observation:
     return await execute_tool(spec, args, fixtures, budget=Budget(10), attempt_timeout=1, retries=0)
 
 
@@ -80,16 +93,16 @@ async def test_valid_read_returns_observation(fixtures: Fixtures) -> None:
     result = await run_tool(
         spec, validate_arguments(spec, {"service_name": "auth-service"}), fixtures
     )
-    assert result.error_code is None
-    assert result.observation["status"] == "healthy"
+    assert error_code_of(result) is None
+    assert result["status"] == "healthy"
 
 
 async def test_permanent_tool_error_becomes_typed_observation(fixtures: Fixtures) -> None:
     spec = get_tool("get_service_status")
     args = validate_arguments(spec, {"service_name": "billing-service"})
     result = await run_tool(spec, args, fixtures)
-    assert result.error_code == ErrorCode.SERVICE_NOT_FOUND
-    assert result.observation["error"]["code"] == "SERVICE_NOT_FOUND"
+    assert error_code_of(result) == ErrorCode.SERVICE_NOT_FOUND
+    assert result["error"]["code"] == "SERVICE_NOT_FOUND"
 
 
 async def test_invalid_output_is_excluded(fixtures: Fixtures) -> None:
@@ -103,15 +116,15 @@ async def test_invalid_output_is_excluded(fixtures: Fixtures) -> None:
 
     spec = status_spec(broken)
     result = await run_tool(spec, ServiceStatusInput(service_name="a"), fixtures)
-    assert result.error_code == ErrorCode.INVALID_TOOL_OUTPUT
-    assert "1.5" not in str(result.observation)
+    assert error_code_of(result) == ErrorCode.INVALID_TOOL_OUTPUT
+    assert "1.5" not in str(result)
 
 
 def test_output_must_echo_requested_service() -> None:
     spec = status_spec(None)
     other = ServiceStatus(service_name="b", status="healthy", error_rate=0, latency_ms=1)
     result = validate_output(spec, ServiceStatusInput(service_name="a"), other)
-    assert result.error_code == ErrorCode.INVALID_TOOL_OUTPUT
+    assert error_code_of(result) == ErrorCode.INVALID_TOOL_OUTPUT
 
 
 async def test_unexpected_handler_exception_is_contained(fixtures: Fixtures) -> None:
@@ -119,8 +132,8 @@ async def test_unexpected_handler_exception_is_contained(fixtures: Fixtures) -> 
         raise RuntimeError("secret internal detail")
 
     result = await run_tool(status_spec(crash), ServiceStatusInput(service_name="a"), fixtures)
-    assert result.error_code == ErrorCode.TOOL_ERROR
-    assert "secret internal detail" not in str(result.observation)
+    assert error_code_of(result) == ErrorCode.TOOL_ERROR
+    assert "secret internal detail" not in str(result)
 
 
 async def test_approval_gated_tool_cannot_be_dispatched(fixtures: Fixtures) -> None:

@@ -14,7 +14,7 @@ from app.agent.state import AgentState, RunStatus
 from app.config import Settings
 from app.database import Database
 from app.llm.provider import OpenAIProvider
-from app.tools.implementations import Fixtures
+from app.tools.registry import Fixtures
 from tests.conftest import new_state
 
 pytestmark = [

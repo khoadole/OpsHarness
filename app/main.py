@@ -24,7 +24,7 @@ from app.config import Settings, scrub_secrets
 from app.database import Database
 from app.llm.mock import RuleBasedProvider
 from app.llm.provider import OpenAIProvider, Provider
-from app.tools.implementations import load_fixtures
+from app.tools.registry import load_fixtures
 
 logger = structlog.get_logger("opsharness.app")
 

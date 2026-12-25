@@ -18,26 +18,19 @@ from app.agent.state import (
     utcnow,
 )
 from app.config import Settings, scrub_secrets
-from app.llm.provider import (
-    MalformedResponse,
-    Provider,
-    ProviderError,
-    ProviderReply,
-    parse_decision,
-    preview,
-)
+from app.llm.provider import MalformedResponse, Provider, ProviderError, parse_decision, preview
 from app.schemas import ErrorCode, FinalDecision, IncidentDraft, RunResult
 from app.tools.executor import (
     AttemptHook,
     Budget,
     BudgetExhausted,
     RetriesExhausted,
+    error_code_of,
     error_observation,
     execute_tool,
     with_retries,
 )
-from app.tools.implementations import Fixtures
-from app.tools.registry import ToolCallError, get_tool, validate_arguments
+from app.tools.registry import Fixtures, ToolCallError, get_tool, validate_arguments
 
 logger = structlog.get_logger("opsharness.harness")
 
@@ -48,8 +41,8 @@ Log = structlog.typing.FilteringBoundLogger
 class Harness:
     """Runs one agent until a terminal state or an approval pause.
 
-    `checkpoint` persists the state; it is awaited after a step is reserved and after
-    it completes, never while a model or tool call is in flight.
+    `checkpoint` persists the state. It is awaited after a step is reserved and after it
+    completes, never while a model or tool call is in flight.
     """
 
     def __init__(
@@ -83,13 +76,17 @@ class Harness:
                     await self._save(state, budget)
                     break
                 step = state.add_step(self.now())
-                await self._save(state, budget)
-                await self._step(state, step, budget, log.bind(step=step.ordinal))
+                await self._save(state, budget)  # reserve the step before any external call
+                started = self.clock()
+                try:
+                    await self._step(state, step, budget, log.bind(step=step.ordinal))
+                finally:
+                    step.duration_ms = int((self.clock() - started) * 1000)
                 await self._save(state, budget)
         except Exception:
             log.exception("run_crashed")
             state.finish(RunStatus.FAILED, TerminationReason.INTERNAL_ERROR, self.now())
-            await self._save(state, budget)
+            await self._save(state, budget)  # refused if the database already holds a pause
         log.info(
             "run_finished",
             status=state.status,
@@ -100,43 +97,32 @@ class Harness:
         return state
 
     async def _step(self, state: AgentState, step: ExecutionStep, budget: Budget, log: Log) -> None:
-        started = self.clock()
+        """One turn: ask the provider, validate its decision, then finish, pause or read."""
+        reply = None
         try:
-            await self._decide_and_act(state, step, budget, log)
-        finally:
-            step.duration_ms = int((self.clock() - started) * 1000)
-
-    async def _decide_and_act(
-        self, state: AgentState, step: ExecutionStep, budget: Budget, log: Log
-    ) -> None:
-        try:
-            reply = await self._ask_provider(state, step, budget, log)
+            reply = await with_retries(
+                lambda: self.provider.decide(state),
+                attempt_timeout=self.settings.llm_timeout_seconds,
+                retries=self.settings.max_retries,
+                budget=budget,
+                sleep=self.sleep,
+                on_attempt=self._attempt_hook(log, "llm_attempt", step),
+            )
+            step.call_id = reply.call_id
+            step.input_tokens, step.output_tokens = reply.input_tokens, reply.output_tokens
+            decision = parse_decision(reply.raw)
         except BudgetExhausted:
-            step.error_code = ErrorCode.TIME_LIMIT
-            state.finish(RunStatus.LIMIT_EXCEEDED, TerminationReason.TIME_LIMIT, self.now())
-            return
+            return self._stop(state, step, RunStatus.LIMIT_EXCEEDED, TerminationReason.TIME_LIMIT)
         except (RetriesExhausted, ProviderError) as exc:
             cause = exc.last_error if isinstance(exc, RetriesExhausted) else exc
             log.warning("provider_failed", error=str(cause))
-            step.error_code = ErrorCode.LLM_UNAVAILABLE
-            step.observation = error_observation(
-                ErrorCode.LLM_UNAVAILABLE, scrub_secrets(str(cause))[:300]
+            detail = scrub_secrets(str(cause))[:300]
+            return self._stop(
+                state, step, RunStatus.FAILED, TerminationReason.LLM_UNAVAILABLE, detail
             )
-            state.finish(RunStatus.FAILED, TerminationReason.LLM_UNAVAILABLE, self.now())
-            return
         except MalformedResponse as exc:
-            step.decision = {"raw": "unparseable provider response"}
-            self._reject(state, step, ErrorCode.INVALID_DECISION, str(exc), log)
-            return
-
-        step.call_id = reply.call_id
-        step.input_tokens, step.output_tokens = reply.input_tokens, reply.output_tokens
-        try:
-            decision = parse_decision(reply.raw)
-        except MalformedResponse as exc:
-            step.decision = {"raw": preview(reply.raw)}
-            self._reject(state, step, ErrorCode.INVALID_DECISION, str(exc), log)
-            return
+            step.decision = {"raw": preview(reply.raw) if reply else "unparseable response"}
+            return self._reject(state, step, ErrorCode.INVALID_DECISION, str(exc), log)
         step.decision = decision.model_dump(mode="json")
 
         if isinstance(decision, FinalDecision):
@@ -149,24 +135,21 @@ class Harness:
             spec = get_tool(decision.name)
             args = validate_arguments(spec, decision.arguments)
         except ToolCallError as exc:
-            self._reject(state, step, exc.code, exc.message, log)
-            return
+            return self._reject(state, step, exc.code, exc.message, log)
         step.tool_name, step.arguments = spec.name, args.model_dump(mode="json")
         log.info("decision_received", type="tool_call", tool=spec.name)
 
         if spec.requires_approval:
             assert isinstance(args, IncidentDraft)
-            self._pause_for_approval(state, step, args, log)
-            return
-
+            return self._pause_for_approval(state, step, args, log)
         if policy.is_repeated_call(state, spec.name, step.arguments):
             log.warning("repeated_action_blocked", tool=spec.name)
-            step.error_code = ErrorCode.REPEATED_ACTION
-            state.finish(RunStatus.LIMIT_EXCEEDED, TerminationReason.REPEATED_ACTION, self.now())
-            return
+            return self._stop(
+                state, step, RunStatus.LIMIT_EXCEEDED, TerminationReason.REPEATED_ACTION
+            )
 
         try:
-            result_ = await execute_tool(
+            step.observation = await execute_tool(
                 spec,
                 args,
                 self.fixtures,
@@ -174,40 +157,44 @@ class Harness:
                 attempt_timeout=self.settings.tool_timeout_seconds,
                 retries=self.settings.max_retries,
                 sleep=self.sleep,
-                on_attempt=self._attempt_logger(log, "tool_attempt", step, tool=spec.name),
+                on_attempt=self._attempt_hook(log, "tool_attempt", step, tool=spec.name),
             )
         except BudgetExhausted:
-            step.error_code = ErrorCode.TIME_LIMIT
-            state.finish(RunStatus.LIMIT_EXCEEDED, TerminationReason.TIME_LIMIT, self.now())
-            return
-        step.observation, step.error_code = result_.observation, result_.error_code
-        step.tool_attempts = result_.attempts
-        log.info("tool_result", tool=spec.name, error_code=result_.error_code)
+            return self._stop(state, step, RunStatus.LIMIT_EXCEEDED, TerminationReason.TIME_LIMIT)
+        step.error_code = error_code_of(step.observation)
+        log.info("tool_result", tool=spec.name, error_code=step.error_code)
 
-    async def _ask_provider(
-        self, state: AgentState, step: ExecutionStep, budget: Budget, log: Log
-    ) -> ProviderReply:
-        return await with_retries(
-            lambda: self.provider.decide(state),
-            attempt_timeout=self.settings.llm_timeout_seconds,
-            retries=self.settings.max_retries,
-            budget=budget,
-            sleep=self.sleep,
-            on_attempt=self._attempt_logger(log, "llm_attempt", step),
-        )
-
-    def _attempt_logger(
-        self, log: Log, event: str, step: ExecutionStep, **fields: str
+    def _attempt_hook(
+        self, log: Log, event: str, step: ExecutionStep, tool: str | None = None
     ) -> AttemptHook:
+        """Count attempts on the step and log each one."""
+
         def hook(attempt: int, duration_ms: int, outcome: str) -> None:
-            if event == "llm_attempt":
+            if tool is None:
                 step.llm_attempts = attempt
+            else:
+                step.tool_attempts = attempt
+            fields = {"tool": tool} if tool else {}
             log.info(event, attempt=attempt, duration_ms=duration_ms, outcome=outcome, **fields)
 
         return hook
 
+    def _stop(
+        self,
+        state: AgentState,
+        step: ExecutionStep,
+        status: RunStatus,
+        reason: TerminationReason,
+        detail: str | None = None,
+    ) -> None:
+        """End the run; the step's error code names the reason."""
+        step.error_code = reason.value
+        if detail is not None:
+            step.observation = error_observation(reason.value, detail)
+        state.finish(status, reason, self.now())
+
     def _reject(
-        self, state: AgentState, step: ExecutionStep, code: ErrorCode, message: str, log: Log
+        self, state: AgentState, step: ExecutionStep, code: str, message: str, log: Log
     ) -> None:
         """Record an invalid decision as feedback; a second one in a row fails the run."""
         log.warning("decision_rejected", error_code=code)

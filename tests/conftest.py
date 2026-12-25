@@ -7,7 +7,7 @@ import pytest
 from app.agent.state import AgentState, utcnow
 from app.config import Settings
 from app.database import Database
-from app.tools.implementations import Fixtures, load_fixtures
+from app.tools.registry import Fixtures, load_fixtures
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
