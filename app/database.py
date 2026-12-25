@@ -7,6 +7,7 @@ instead of failing on a lock upgrade halfway through a read-then-write transacti
 Read-only transactions use a plain BEGIN, so WAL lets them run alongside a writer.
 """
 
+from dataclasses import asdict, fields
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -78,24 +79,26 @@ class RunRow(Base):
     status: Mapped[str] = mapped_column(String(20))
     step_count: Mapped[int]
     active_ms: Mapped[int]
-    result_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     termination_reason: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
 class StepRow(Base):
+    """Columns mirror ExecutionStep field names, so rows map to dataclasses directly."""
+
     __tablename__ = "execution_steps"
     __table_args__ = (UniqueConstraint("run_id", "ordinal", name="step_ordinal"),)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     run_id: Mapped[str] = mapped_column(ForeignKey("agent_runs.id"), index=True)
     ordinal: Mapped[int]
-    decision_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    decision: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     tool_name: Mapped[str | None] = mapped_column(String(64))
-    args_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    arguments: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     call_id: Mapped[str | None] = mapped_column(String(128))
-    observation_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    observation: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     error_code: Mapped[str | None] = mapped_column(String(32))
     llm_attempts: Mapped[int]
     tool_attempts: Mapped[int]
@@ -112,7 +115,7 @@ class ApprovalRow(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     run_id: Mapped[str] = mapped_column(ForeignKey("agent_runs.id"), index=True)
     step_id: Mapped[str] = mapped_column(ForeignKey("execution_steps.id"), unique=True)
-    payload_json: Mapped[dict[str, Any]] = mapped_column(JSON)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON)  # immutable incident draft
     status: Mapped[str] = mapped_column(String(20))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
@@ -177,7 +180,7 @@ class Database:
                 return False
             session.merge(_run_row(state))
             for step in state.steps:
-                session.merge(_step_row(state.id, step))
+                session.merge(StepRow(run_id=state.id, **asdict(step)))
             approval = state.approval
             if approval is not None and session.get(ApprovalRow, approval.id) is None:
                 session.flush()
@@ -247,6 +250,10 @@ def expire_approval(session: Session, approval: ApprovalRow, now: datetime) -> N
     )
 
 
+STEP_FIELDS = [f.name for f in fields(ExecutionStep)]
+APPROVAL_FIELDS = [f.name for f in fields(PendingApproval)]
+
+
 def _load(session: Session, run_id: str) -> AgentState | None:
     run = session.get(RunRow, run_id)
     if run is None:
@@ -263,9 +270,11 @@ def _load(session: Session, run_id: str) -> AgentState | None:
             TerminationReason(run.termination_reason) if run.termination_reason else None
         ),
         active_ms=run.active_ms,
-        steps=[_step_from_row(row) for row in steps],
+        steps=[
+            ExecutionStep(**{name: getattr(row, name) for name in STEP_FIELDS}) for row in steps
+        ],
         approval=_approval_from_row(approval) if approval else None,
-        result=RunResult.model_validate(run.result_json) if run.result_json else None,
+        result=RunResult.model_validate(run.result) if run.result else None,
         created_at=run.created_at,
         updated_at=run.updated_at,
     )
@@ -278,72 +287,21 @@ def _run_row(state: AgentState) -> RunRow:
         status=state.status,
         step_count=state.step_count,
         active_ms=state.active_ms,
-        result_json=state.result.model_dump(mode="json") if state.result else None,
+        result=state.result.model_dump(mode="json") if state.result else None,
         termination_reason=state.termination_reason,
         created_at=state.created_at,
         updated_at=state.updated_at,
     )
 
 
-def _step_row(run_id: str, step: ExecutionStep) -> StepRow:
-    return StepRow(
-        id=step.id,
-        run_id=run_id,
-        ordinal=step.ordinal,
-        decision_json=step.decision,
-        tool_name=step.tool_name,
-        args_json=step.arguments,
-        call_id=step.call_id,
-        observation_json=step.observation,
-        error_code=step.error_code,
-        llm_attempts=step.llm_attempts,
-        tool_attempts=step.tool_attempts,
-        duration_ms=step.duration_ms,
-        input_tokens=step.input_tokens,
-        output_tokens=step.output_tokens,
-        created_at=step.created_at,
-    )
-
-
-def _step_from_row(row: StepRow) -> ExecutionStep:
-    return ExecutionStep(
-        id=row.id,
-        ordinal=row.ordinal,
-        created_at=row.created_at,
-        decision=row.decision_json,
-        tool_name=row.tool_name,
-        arguments=row.args_json,
-        call_id=row.call_id,
-        observation=row.observation_json,
-        error_code=row.error_code,
-        llm_attempts=row.llm_attempts,
-        tool_attempts=row.tool_attempts,
-        duration_ms=row.duration_ms,
-        input_tokens=row.input_tokens,
-        output_tokens=row.output_tokens,
-    )
-
-
 def _approval_row(run_id: str, approval: PendingApproval) -> ApprovalRow:
-    return ApprovalRow(
-        id=approval.id,
-        run_id=run_id,
-        step_id=approval.step_id,
-        payload_json=approval.payload.model_dump(mode="json"),
-        status=approval.status,
-        created_at=approval.created_at,
-        expires_at=approval.expires_at,
-        decided_at=approval.decided_at,
-    )
+    values = {name: getattr(approval, name) for name in APPROVAL_FIELDS}
+    values["payload"] = approval.payload.model_dump(mode="json")
+    return ApprovalRow(run_id=run_id, **values)
 
 
 def _approval_from_row(row: ApprovalRow) -> PendingApproval:
-    return PendingApproval(
-        id=row.id,
-        step_id=row.step_id,
-        payload=IncidentDraft.model_validate(row.payload_json),
-        status=ApprovalStatus(row.status),
-        created_at=row.created_at,
-        expires_at=row.expires_at,
-        decided_at=row.decided_at,
-    )
+    values = {name: getattr(row, name) for name in APPROVAL_FIELDS}
+    values["payload"] = IncidentDraft.model_validate(row.payload)
+    values["status"] = ApprovalStatus(row.status)
+    return PendingApproval(**values)

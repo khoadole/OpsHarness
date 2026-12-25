@@ -124,12 +124,12 @@ def _decide(
             raise DecisionConflict("The approval was decided concurrently.")
 
         if target is ApprovalStatus.APPROVED:
-            draft = IncidentDraft.model_validate(approval.payload_json)
+            draft = IncidentDraft.model_validate(approval.payload)
             receipt = create_incident(session, approval_id, draft, now)
             answer = f"Created incident {receipt.incident_id} ({receipt.severity})."
             run.status = RunStatus.COMPLETED
             run.termination_reason = TerminationReason.INCIDENT_CREATED
-            run.result_json = RunResult(answer=answer, incident=receipt).model_dump(mode="json")
+            run.result = RunResult(answer=answer, incident=receipt).model_dump(mode="json")
         else:
             run.status = RunStatus.REJECTED
             run.termination_reason = TerminationReason.APPROVAL_REJECTED

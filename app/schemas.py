@@ -146,7 +146,13 @@ class DecisionRequest(StrictModel):
     decision: Literal["approve", "reject"]
 
 
-class ApprovalView(BaseModel):
+class ResponseModel(BaseModel):
+    """Built straight from state dataclasses and ORM rows (`from_attributes`)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ApprovalView(ResponseModel):
     id: str
     status: str
     tool: Literal["create_incident"] = "create_incident"
@@ -155,7 +161,7 @@ class ApprovalView(BaseModel):
     decided_at: datetime | None
 
 
-class RunResponse(BaseModel):
+class RunResponse(ResponseModel):
     id: str
     objective: str
     status: str
@@ -168,7 +174,7 @@ class RunResponse(BaseModel):
     updated_at: datetime
 
 
-class StepResponse(BaseModel):
+class StepResponse(ResponseModel):
     ordinal: int
     decision: dict[str, Any] | None
     tool_name: str | None
@@ -183,8 +189,8 @@ class StepResponse(BaseModel):
     created_at: datetime
 
 
-class IncidentResponse(BaseModel):
-    incident_id: str
+class IncidentResponse(ResponseModel):
+    incident_id: str = Field(validation_alias="id")
     approval_id: str
     title: str
     description: str

@@ -138,7 +138,7 @@ def test_missing_run_is_404(client: TestClient) -> None:
 def test_expired_approval_is_410(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     run = start(client)
     later = utcnow() + timedelta(days=2)
-    monkeypatch.setattr("app.api.approvals.utcnow", lambda: later)
+    monkeypatch.setattr("app.api.utcnow", lambda: later)
     response = decide(client, run, "approve")
     assert response.status_code == 410
     assert response.json()["error"]["code"] == "APPROVAL_EXPIRED"
@@ -230,7 +230,7 @@ def test_unexpected_errors_use_the_error_envelope(
         raise RuntimeError("internal detail")
 
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
-        monkeypatch.setattr("app.api.approvals.decide_approval", boom)
+        monkeypatch.setattr("app.api.decide_approval", boom)
         response = client.post("/api/v1/runs/r/approvals/a", json={"decision": "approve"})
     assert response.status_code == 500
     assert response.json() == {

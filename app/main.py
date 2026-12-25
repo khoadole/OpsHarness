@@ -5,21 +5,19 @@ Run with: uvicorn app.main:create_app --factory
 
 import asyncio
 import logging
-import time
-from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
+from collections.abc import AsyncIterator, MutableMapping
 from contextlib import asynccontextmanager
 from typing import Any
 
 import structlog
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent.harness import Harness
 from app.agent.state import AgentState, utcnow
-from app.api import approvals, runs
-from app.api.runs import ApiError
+from app.api import ApiError, router
 from app.config import Settings, scrub_secrets
 from app.database import Database
 from app.llm.mock import RuleBasedProvider
@@ -33,8 +31,8 @@ SENSITIVE_KEYS = ("api_key", "authorization", "password", "secret", "token_value
 
 def configure_logging(settings: Settings) -> None:
     """JSON logs on stdout. A final processor redacts known secrets from every event."""
-    secrets = [settings.openai_api_key.get_secret_value()] if settings.openai_api_key else []
-    secrets = [s for s in secrets if s]
+    key = settings.openai_api_key.get_secret_value() if settings.openai_api_key else ""
+    secrets = [key] if key else []
 
     def redact(_: Any, __: str, event: MutableMapping[str, Any]) -> MutableMapping[str, Any]:
         for key, value in event.items():
@@ -100,23 +98,7 @@ def create_app(settings: Settings | None = None, provider: Provider | None = Non
         db.engine.dispose()
 
     app = FastAPI(title="OpsHarness", version="0.1.0", lifespan=lifespan)
-    app.include_router(runs.router)
-    app.include_router(approvals.router)
-
-    @app.middleware("http")
-    async def log_requests(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        started = time.monotonic()
-        response = await call_next(request)
-        logger.info(
-            "http_request",
-            method=request.method,
-            path=request.url.path,
-            status=response.status_code,
-            duration_ms=int((time.monotonic() - started) * 1000),
-        )
-        return response
+    app.include_router(router)
 
     @app.exception_handler(ApiError)
     async def api_error(_: Request, exc: ApiError) -> JSONResponse:
