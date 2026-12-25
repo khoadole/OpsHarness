@@ -236,3 +236,27 @@ def test_unexpected_errors_use_the_error_envelope(
     assert response.json() == {
         "error": {"code": "INTERNAL_ERROR", "message": "Unexpected server error."}
     }
+
+
+def test_run_response_reflects_committed_state_after_checkpoint_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    from app.agent.state import RunStatus
+    from app.database import Database
+
+    real_save = Database.save_state
+
+    def save_then_fail(self: Database, state: Any) -> bool:
+        saved = real_save(self, state)
+        if state.status is RunStatus.WAITING_APPROVAL:
+            raise OperationalError("COMMIT", {}, Exception("connection lost after commit"))
+        return saved
+
+    monkeypatch.setattr(Database, "save_state", save_then_fail)
+    run = start(client)
+    assert run["status"] == "WAITING_APPROVAL"
+    assert run["approval"]["status"] == "PENDING"
+    monkeypatch.setattr(Database, "save_state", real_save)
+    assert decide(client, run, "approve").json()["status"] == "COMPLETED"

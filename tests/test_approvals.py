@@ -240,3 +240,39 @@ async def test_uncertain_commit_is_resolved_from_stored_state(
     assert state.status is RunStatus.COMPLETED
     assert state.result is not None and state.result.incident is not None
     assert incident_count(db) == 1
+
+
+async def test_uncertain_pause_checkpoint_keeps_the_stored_pause(
+    db: Database, fixtures: Fixtures, settings: Settings
+) -> None:
+    """The pause commits but the checkpoint reports an error: the crash path must not
+    overwrite the stored WAITING_APPROVAL run with FAILED while its approval is PENDING."""
+    failed_once = False
+
+    async def flaky_checkpoint(state: AgentState) -> None:
+        nonlocal failed_once
+        await asyncio.to_thread(db.save_state, state)
+        if state.status is RunStatus.WAITING_APPROVAL and not failed_once:
+            failed_once = True
+            raise OperationalError("COMMIT", {}, Exception("connection lost after commit"))
+
+    harness = Harness(RuleBasedProvider(), fixtures, settings, checkpoint=flaky_checkpoint)
+    state = await harness.run(new_state(DEGRADED))
+    assert failed_once
+
+    stored = db.load_state(state.id)
+    assert stored is not None and stored.approval is not None
+    assert stored.status is RunStatus.WAITING_APPROVAL
+    assert stored.approval.status is ApprovalStatus.PENDING
+
+    approved = decide_approval(db, stored.id, stored.approval.id, "approve", utcnow())
+    assert approved.status is RunStatus.COMPLETED
+    assert incident_count(db) == 1
+
+
+def test_checkpoint_never_overwrites_a_decided_run(db: Database, waiting: AgentState) -> None:
+    decide_approval(db, waiting.id, approval_id(waiting), "reject", utcnow())
+    waiting.status = RunStatus.RUNNING
+    db.save_state(waiting)
+    stored = db.load_state(waiting.id)
+    assert stored is not None and stored.status is RunStatus.REJECTED

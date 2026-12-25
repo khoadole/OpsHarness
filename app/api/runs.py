@@ -1,5 +1,6 @@
 """Run, step, incident and health routes. Business rules live in app.agent."""
 
+import asyncio
 from typing import Any, cast
 
 from fastapi import APIRouter, Request
@@ -78,8 +79,12 @@ def health(request: Request) -> dict[str, Any]:
 
 @router.post("/api/v1/runs", status_code=201)
 async def create_run(body: RunCreate, request: Request) -> RunResponse:
-    state = AgentState(objective=body.objective, created_at=utcnow())
-    return run_response(await get_harness(request).run(state))
+    state = await get_harness(request).run(
+        AgentState(objective=body.objective, created_at=utcnow())
+    )
+    # Respond with what was committed, which is authoritative if a checkpoint failed.
+    stored = await asyncio.to_thread(get_db(request).get_run, state.id, utcnow())
+    return run_response(stored or state)
 
 
 @router.get("/api/v1/runs/{run_id}")

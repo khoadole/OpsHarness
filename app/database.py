@@ -164,9 +164,17 @@ class Database:
         with self.readers.begin() as session:
             session.execute(text("SELECT 1"))
 
-    def save_state(self, state: AgentState) -> None:
-        """Checkpoint a run. The approval row is inserted once and never overwritten here."""
+    def save_state(self, state: AgentState) -> bool:
+        """Checkpoint a run that is still RUNNING in the database (or not yet stored).
+
+        Once a run is paused or terminal, the stored row is authoritative: a late or
+        retried checkpoint returns False instead of overwriting it. The approval row is
+        inserted once and never changed here.
+        """
         with self.sessions.begin() as session:
+            stored = session.get(RunRow, state.id)
+            if stored is not None and stored.status != RunStatus.RUNNING:
+                return False
             session.merge(_run_row(state))
             for step in state.steps:
                 session.merge(_step_row(state.id, step))
@@ -174,6 +182,7 @@ class Database:
             if approval is not None and session.get(ApprovalRow, approval.id) is None:
                 session.flush()
                 session.add(_approval_row(state.id, approval))
+        return True
 
     def load_state(self, run_id: str) -> AgentState | None:
         with self.readers.begin() as session:
