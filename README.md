@@ -12,6 +12,15 @@ The agent loop is plain Python. There is no agent framework.
 
 It runs fully offline by default with a deterministic rule-based provider, so you can clone, test and exercise the whole approval flow without an API key. Set `LLM_PROVIDER=openai` to drive the same harness with OpenAI tool calling.
 
+## Start here
+
+| You want to | Go to |
+| --- | --- |
+| Run it and try the approval flow | [Quick start](#quick-start), then import the [Postman collection](postman/OpsHarness.postman_collection.json) |
+| Read the design and results (2–3 pages) | [Technical report](docs/report.md): approach, technology stack, database design, environment variables, test results, limitations and future work |
+| Inspect the mock dataset | [Dataset card](data/README.md) |
+| See how a real model behaves | [Live OpenAI evaluation](docs/live-evaluation.md) |
+
 ## Quick start
 
 Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
@@ -72,7 +81,7 @@ OPENAI_LIVE_TEST=1 uv run pytest -q -m live -s   # one-scenario smoke test
 uv run python -m scripts.live_eval               # 9 scenarios x 3 trials, never approves
 ```
 
-Observed live results are in the [technical report](docs/report.md#live-openai-evaluation).
+Observed live results are in the [live evaluation](docs/live-evaluation.md).
 
 ## Tests and quality checks
 
@@ -181,6 +190,7 @@ tests/                      offline test suite
 ## Documentation
 
 - [Technical report](docs/report.md)
+- [Live OpenAI evaluation](docs/live-evaluation.md)
 - [Requirements](docs/01-requirements.md)
 - [Architecture](docs/02-system-architecture.md)
 - [Agent harness](docs/03-agent-harness.md)

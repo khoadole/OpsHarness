@@ -20,7 +20,7 @@ Build the offline investigation path first. Add the live model adapter only afte
 
 ## Remaining submission steps
 
-- [x] Run the opt-in live OpenAI smoke test and the five-scenario evaluation (see the [report](report.md#live-openai-evaluation)).
+- [x] Run the opt-in live OpenAI smoke test and the live evaluation (see [live evaluation](live-evaluation.md)).
 - [ ] Push to GitHub and confirm the CI workflow passes.
 - [ ] Publish the dataset to Hugging Face (see [tools and dataset](06-tools-and-dataset.md)) and pin its revision.
 - [ ] Check GitHub and Hugging Face links while signed out. Submit links and responses through the assessment form.

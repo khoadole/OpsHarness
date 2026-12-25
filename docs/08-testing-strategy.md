@@ -1,6 +1,6 @@
 # Test strategy
 
-These cases define the acceptance tests, all implemented under `tests/`. Observed results are recorded in the [technical report](report.md). The suite uses pytest, pytest-asyncio, an isolated temporary SQLite file per test, ScriptedProvider, a fake clock and tool spies. An autouse fixture blocks socket connections and DNS, so unexpected network access fails the run.
+These cases define the acceptance tests, all implemented under `tests/`. Observed results are recorded in the [technical report](report.md), and live model results in the [live evaluation](live-evaluation.md). The suite uses pytest, pytest-asyncio, an isolated temporary SQLite file per test, ScriptedProvider, a fake clock and tool spies. An autouse fixture blocks socket connections and DNS, so unexpected network access fails the run.
 
 | ID | Stimulus | Required assertion |
 | --- | --- | --- |
