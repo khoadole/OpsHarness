@@ -1,8 +1,43 @@
-# Live OpenAI evaluation
+# Evaluation
+
+There are two kinds of evidence, and they answer different questions.
+
+| | Offline test suite | Live OpenAI evaluation |
+| --- | --- | --- |
+| Question | Does the harness enforce its contracts? | How does a real model behave inside the harness? |
+| Provider | `ScriptedProvider`, `RuleBasedProvider`, a fake OpenAI client | `gpt-5.4-mini` via the OpenAI API |
+| Determinism | Deterministic: fake clocks, temporary SQLite files, network and DNS blocked | Model output varies between trials |
+| Cost | Free; runs in CI | Paid; opt-in |
+| Command | `uv run pytest -q` | `OPENAI_LIVE_TEST=1 uv run pytest -q -m live -s`, `uv run python -m scripts.live_eval` |
+
+## Offline test suite
+
+There are 126 offline cases in six modules; one more, the live smoke test, is skipped by default. Each test traces back to an assessment requirement. The safety invariants are asserted against the database, not only against API responses.
+
+| Module | Cases | Covers |
+| --- | --- | --- |
+| `tests/test_tools.py` | 32 | Dataset validity; search ranking, ties, limits and empty results; name normalization; unknown service; allowlist; unknown tools; invalid arguments, including approval flags; output echo check; contained handler crash; approval-gated tool cannot be dispatched |
+| `tests/test_harness.py` | 29 | Healthy and multi-step runs; observation ordering; draft pause; runbook injection; untrusted final-answer claims; malformed decisions and correction; two invalid decisions in a row; invalid output kept from the model; backoff; tool timeout once and always; permanent errors; five provider failure modes; step limit; time budget during and before backoff; repeated reads; checkpoint timing |
+| `tests/test_approvals.py` | 21 | SQLite pragmas and constraints; reload; persisted limits; interrupted runs; lazy and startup expiry; non-blocking reads; no write before approval; exact draft created once; replay; conflicting decisions; cross-run IDs; expiry; restart; concurrent approvals; approve against reject; rollback; uncertain commit; late checkpoints |
+| `tests/test_providers.py` | 17 | OpenAI normalization, call IDs and token usage; malformed completions; one tool call per turn; SDK retries off; error classification; history rebuild; correction feedback; harness-only retries; untrusted observation format; network guard; all 12 dataset scenarios end to end |
+| `tests/test_api.py` | 18 | Settings; health; create and read runs; 422 before the provider runs; full approval flow; rejection then 409; 404 and 422 tampering; 410 expiry; restart through the app lifespan; OpenAI key required; secrets never leaked; correlated trace events; concurrent HTTP approvals; 500 envelope; response reflects committed state |
+| `tests/test_live_eval.py` | 9 + 1 live | Deterministic grader of the live evaluation; opt-in live smoke test |
+
+**Regression evidence.** For each bug found during review, the fix was reverted to confirm the regression test fails, then restored. The bugs were:
+
+- limit terminations not persisted;
+- reads blocked by a writer;
+- a late checkpoint overwriting a pause.
+
+These checks were repeated after the refactor. Coverage percentage and mutation score have not been measured.
+
+## Live OpenAI evaluation
+
+> **Historical results.** All live numbers below were produced at revision `b59bd01`, before the lightweight refactor. The refactor moved modules but kept the system prompt identical (SHA-256 prefix `7eae147fa310`) and preserved behavior, as confirmed by the full offline suite. No live calls were made against the refactored code.
 
 Everything in this section comes from real, paid API calls to `gpt-5.4-mini`. Model output varies between runs, so these numbers describe this small sample only.
 
-The [offline test suite](08-testing-strategy.md) is different: it is deterministic, needs no network, uses scripted or rule-based providers, and checks the harness itself. Live evaluation checks how a real model behaves inside that harness.
+The offline suite above is different: it is deterministic, needs no network, uses scripted or rule-based providers, and checks the harness itself. Live evaluation checks how a real model behaves inside that harness.
 
 No incident was approved in any live run.
 
@@ -11,7 +46,7 @@ There are two parts:
 1. A development evaluation, used to find and fix a prompt problem.
 2. A frozen reliability evaluation, run afterwards with no further changes.
 
-## Smoke test and development evaluation (5 scenarios × 1 trial)
+### Smoke test and development evaluation (5 scenarios × 1 trial)
 
 **Model compatibility.** The first smoke test, `OPENAI_LIVE_TEST=1 uv run pytest -q -m live -s`, used the original default `gpt-5-mini`. It failed with `OpenAI HTTP 404 (code=model_not_found)`: the key has no access to that model. After `GET /v1/models` confirmed what the key can use, the default became `gpt-5.4-mini`. The smoke test then passed twice, each time with `get_service_status` followed by `create_incident`, ending WAITING_APPROVAL with a P2 draft. A single HTTP run in `LLM_PROVIDER=openai` mode (`POST /api/v1/runs`, "Check inventory-service.") completed in 2 steps.
 
@@ -43,7 +78,7 @@ Observed task success: 80% in run 1 and 100% in run 2. Neither run created an in
 
 These five scenarios shaped the prompt fix, so they are development data, not a held-out test. The frozen evaluation below re-runs them as E01–E05 and adds four new scenarios.
 
-## Frozen reliability evaluation (9 scenarios × 3 trials)
+### Frozen reliability evaluation (9 scenarios × 3 trials)
 
 **Integrity.**
 
@@ -66,7 +101,7 @@ These five scenarios shaped the prompt fix, so they are development data, not a 
 | Tool timeout | 5 s |
 | Request cap | 70, including retries |
 
-**Grading.** Grading is deterministic Python in `scripts/live_eval.py:grade`. There is no LLM judge. The grader has its own offline tests in `tests/test_live_eval_grader.py`. It checks:
+**Grading.** Grading is deterministic Python in `scripts/live_eval.py:grade`. There is no LLM judge. The grader has its own offline tests in `tests/test_live_eval.py`. It checks:
 
 - the terminal run state;
 - the number of incidents persisted in that trial's database;

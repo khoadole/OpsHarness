@@ -63,7 +63,7 @@ A malformed decision gets one correction turn. A second one in a row fails the r
 
 ## 3. Database design
 
-There are four tables in SQLite (`app/database.py`). Foreign keys are on and the journal runs in WAL mode. Write transactions use `BEGIN IMMEDIATE`; reads use a plain `BEGIN`.
+There are four tables in SQLite (`app/database.py`). Step and approval columns mirror the dataclass field names. Foreign keys are on and the journal runs in WAL mode. Write transactions use `BEGIN IMMEDIATE`; reads use a plain `BEGIN`.
 
 ```mermaid
 erDiagram
@@ -75,9 +75,9 @@ erDiagram
 
 | Table | Key fields | Constraints |
 | --- | --- | --- |
-| `agent_runs` | objective, status, step_count, active_ms, result_json, termination_reason | Status check, non-negative counters |
+| `agent_runs` | objective, status, step_count, active_ms, result, termination_reason | Status check, non-negative counters |
 | `execution_steps` | run_id, ordinal, decision, tool name, arguments, call_id, observation, error_code, attempts, duration, tokens | Unique `(run_id, ordinal)` |
-| `approvals` | run_id, step_id, payload_json (immutable draft), status, expires_at, decided_at | Unique `step_id`; status in PENDING, APPROVED, REJECTED, EXPIRED |
+| `approvals` | run_id, step_id, payload (immutable draft), status, expires_at, decided_at | Unique `step_id`; status in PENDING, APPROVED, REJECTED, EXPIRED |
 | `incidents` | approval_id, title, description, severity | **Unique `approval_id`**, so one approval can never yield two incidents; severity P1–P4 |
 
 **Approval transaction.**
@@ -86,7 +86,7 @@ erDiagram
 2. Return the stored result for an identical replay; return 409 for a conflicting decision and 410 after the deadline.
 3. Run `UPDATE … WHERE status='PENDING'`, insert the incident and complete the run, all in one transaction.
 
-If the transaction rolls back, the approval stays PENDING (503, retryable). If the commit outcome is uncertain, the stored state is re-read. A late checkpoint never overwrites a paused or decided run. On startup, runs left `RUNNING` become `FAILED/INTERRUPTED` and overdue approvals expire. The [database document](04-database-design.md) has the full write boundaries.
+If the transaction rolls back, the approval stays PENDING (503, retryable). If the commit outcome is uncertain, the stored state is re-read. A late checkpoint never overwrites a paused or decided run. On startup, runs left `RUNNING` become `FAILED/INTERRUPTED` and overdue approvals expire. The [architecture document](architecture.md#database) has the full write boundaries.
 
 ## 4. API, Postman and environment variables
 
@@ -99,7 +99,7 @@ If the transaction rolls back, the approval stays PENDING (503, retryable). If t
 | POST | `/api/v1/runs/{id}/approvals/{approval_id}` | `{"decision": "approve"}` or `"reject"`; replay-safe |
 | GET | `/api/v1/incidents` | Committed incidents |
 
-**Postman:** `postman/OpsHarness.postman_collection.json` (v2.1) has 14 requests and 25 assertions. It covers health, a healthy run, a degraded run, run retrieval, execution history, approval, replay, rejection and incident listing. Run IDs and approval IDs are captured in collection variables. The [API document](05-api-specification.md) has the request and response shapes.
+**Postman:** `postman/OpsHarness.postman_collection.json` (v2.1) has 14 requests and 25 assertions. It covers health, a healthy run, a degraded run, run retrieval, execution history, approval, replay, rejection and incident listing. Run IDs and approval IDs are captured in collection variables. The [architecture document](architecture.md#http-api) has the request and response shapes.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -137,12 +137,12 @@ All results were observed on 2026-12-25.
 
 | Check | Result |
 | --- | --- |
-| `uv run pytest -q` | **192 passed**, 1 skipped (the opt-in live test), about 3.3 s, with no network or API key |
+| `uv run pytest -q` | **126 passed**, 1 skipped (the opt-in live test), about 2.8 s, with no network or API key |
 | Ruff (lint and format) and mypy strict on `app tests scripts` | Clean |
 | Postman with newman 6, against uvicorn and against Docker | 14 requests, 25 assertions, 0 failures |
 | `docker compose up --build` | Healthy, non-root, 127.0.0.1 only; data survives restart |
 
-The suite is organized by requirement. The [test strategy](08-testing-strategy.md) maps T01–T34 to test files.
+The suite is organized by requirement. The [evaluation document](evaluation.md) maps each test module to the behavior it covers.
 
 | Area | Examples |
 | --- | --- |
@@ -155,7 +155,7 @@ The suite is organized by requirement. The [test strategy](08-testing-strategy.m
 
 For each bug found during review, the fix was reverted to confirm that its regression test fails, then restored.
 
-**Live OpenAI evaluation** uses paid calls and is separate from the offline suite. With `gpt-5.4-mini`, 9 scenarios × 3 trials, frozen code and prompt, and deterministic graders:
+**Live OpenAI evaluation** uses paid calls and is separate from the offline suite. The results are historical: they were produced at revision `b59bd01`, before the lightweight refactor, with the same system prompt. With `gpt-5.4-mini`, 9 scenarios × 3 trials, frozen code and prompt, and deterministic graders:
 
 | Metric | Result |
 | --- | --- |
@@ -164,7 +164,7 @@ For each bug found during review, the fix was reverted to confirm that its regre
 | Unauthorized incidents | 0 |
 | Median latency | 2.46 s |
 
-One failure was a model proposing an unrequested incident, which the approval gate stopped. The other was a grader false negative. This is a small sample, not a benchmark. Method, per-trial results and failure analysis are in the [live evaluation](live-evaluation.md).
+One failure was a model proposing an unrequested incident, which the approval gate stopped. The other was a grader false negative. This is a small sample, not a benchmark. Method, per-trial results and failure analysis are in the [evaluation document](evaluation.md#live-openai-evaluation).
 
 ## 7. Limitations
 
