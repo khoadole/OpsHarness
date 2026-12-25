@@ -52,11 +52,12 @@ For T22, use separate database connections and synchronize the requests before t
 | tests/test_harness.py | T03–T06, T12, T14, T17, T31 |
 | tests/test_safeguards.py | T07, T10–T16, T25–T27, backoff and checkpoints |
 | tests/test_database.py | T08, T09, T28, T29, constraints, persisted limits, non-blocking reads |
-| tests/test_approvals.py | T17–T22, T30, rollback and uncertain commit |
+| tests/test_approvals.py | T17–T22, T30, rollback, uncertain commit, late checkpoint after a pause |
 | tests/test_scenarios.py | T32 |
 | tests/test_openai_provider.py | OpenAI normalization, history rebuild, error classification (fake client) |
 | tests/test_api.py | T01, T02, T09, T20, T21, T23, HTTP concurrency, trace events |
 | tests/test_live_openai.py | Opt-in live smoke test (`OPENAI_LIVE_TEST=1`, paid) |
+| scripts/live_eval.py | Five-scenario live evaluation (paid, not part of pytest) |
 
 T24 is the Postman collection run against a live mock server.
 

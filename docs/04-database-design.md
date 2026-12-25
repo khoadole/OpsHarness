@@ -21,7 +21,7 @@ The approval row stores the validated draft as canonical JSON. After insert, onl
 
 ## Write boundaries
 
-1. **Reserve a step.** Insert the step with the next ordinal and increment `step_count` in one transaction. Finalize the step after the external call. No transaction stays open during model or tool calls.
+1. **Reserve a step.** Insert the step with the next ordinal and increment `step_count` in one transaction. Finalize the step after the external call. No transaction stays open during model or tool calls. A checkpoint writes only a run that is still RUNNING in the database. Once a run is paused or terminal, the stored row wins. If a checkpoint commits and then reports an error, the crash path therefore cannot turn a stored WAITING_APPROVAL run into FAILED, and `POST /runs` responds with the committed state.
 2. **Pause.** Commit the draft step, the PENDING approval and WAITING_APPROVAL together. Return the draft only after commit.
 3. **Decide** (`app/agent/policy.py:decide_approval`). Use one `BEGIN IMMEDIATE` transaction and check in this order:
    1. Load the approval by `id` and `run_id`. Return 404 if absent.

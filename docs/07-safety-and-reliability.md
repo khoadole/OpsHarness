@@ -18,7 +18,7 @@ The local demo assumes one trusted operator. Approval IDs identify records and d
 | --- | --- | --- |
 | LLM_PROVIDER | mock | `mock` (RuleBasedProvider) or `openai` |
 | OPENAI_API_KEY | unset | Required only for live mode, never logged |
-| OPENAI_MODEL | gpt-5-mini | Live model; any chat-completions model with tool calling |
+| OPENAI_MODEL | gpt-5.4-mini | Live model; any chat-completions model with tool calling |
 | DATABASE_URL | sqlite:///./agent.db | Local database |
 | DATA_DIR | data | Fixture directory |
 | MAX_AGENT_STEPS | 10 | Decision cap per run |

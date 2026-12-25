@@ -65,11 +65,14 @@ cp .env.example .env               # then set OPENAI_API_KEY=... and LLM_PROVIDE
 uv run uvicorn app.main:create_app --factory --port 8000
 ```
 
-`OPENAI_MODEL` defaults to `gpt-5-mini` and can be changed. The opt-in live smoke test makes real, paid API calls:
+`OPENAI_MODEL` defaults to `gpt-5.4-mini`, which was verified with live tool calling. Any chat-completions model with function calling that your key can access should work. The opt-in live checks make real, paid API calls:
 
 ```bash
-OPENAI_LIVE_TEST=1 uv run pytest -q -m live -s
+OPENAI_LIVE_TEST=1 uv run pytest -q -m live -s   # one-scenario smoke test
+uv run python -m scripts.live_eval               # five-scenario evaluation, never approves
 ```
+
+Observed live results are in the [technical report](docs/report.md#live-openai-evaluation).
 
 ## Tests and quality checks
 
@@ -127,6 +130,7 @@ app/
 data/                       synthetic JSONL fixtures + Hugging Face dataset card
 docs/                       design specifications and the technical report
 postman/                    importable Postman collection
+scripts/live_eval.py        opt-in live OpenAI evaluation (paid)
 tests/                      offline test suite
 ```
 
@@ -136,7 +140,7 @@ tests/                      offline test suite
 | --- | --- | --- |
 | `LLM_PROVIDER` | `mock` | `mock` (rule-based, offline) or `openai` |
 | `OPENAI_API_KEY` | unset | Required only for `openai`; never logged |
-| `OPENAI_MODEL` | `gpt-5-mini` | Live model name |
+| `OPENAI_MODEL` | `gpt-5.4-mini` | Live model name |
 | `DATABASE_URL` | `sqlite:///./agent.db` | SQLite database |
 | `DATA_DIR` | `data` | Fixture directory |
 | `MAX_AGENT_STEPS` | `10` | Model decisions per run |
@@ -164,7 +168,7 @@ tests/                      offline test suite
 - Incidents are deduplicated per approval, not per outage. Two runs about the same failure can create two incidents if both are approved.
 - Search is keyword overlap over a dozen runbooks. The mock tools read static snapshots.
 - The rule-based provider is a demo heuristic. It finds the first `*-service` token and treats the word "incident" as a request to draft one. Its draft lists the titles of retrieved runbooks that mention the service. That list can include the adversarial `kb-012`, which the operator sees before deciding. Its text never changes what the provider does.
-- Live OpenAI behavior has an opt-in smoke test only. Its results are not part of the offline suite.
+- Live OpenAI behavior is checked only by an opt-in smoke test and a five-scenario evaluation script, one trial per scenario. Neither is part of the offline suite.
 
 ## Future improvements
 
