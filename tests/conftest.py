@@ -1,12 +1,18 @@
+import asyncio
 import socket
+from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
 
+from app.agent.harness import Harness
 from app.agent.state import AgentState, utcnow
 from app.config import Settings
 from app.database import Database
+from app.llm.mock import RuleBasedProvider
+from app.tools import registry
 from app.tools.registry import Fixtures, load_fixtures
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -66,3 +72,61 @@ def db(settings: Settings) -> Database:
     database = Database(settings.database_url)
     database.create_schema()
     return database
+
+
+# Shared helpers
+
+
+DEGRADED = "Check payment-service and open an incident if it is unhealthy."
+
+
+class FakeClock:
+    """A monotonic clock that only moves when the test (or a fake sleep) moves it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+async def no_sleep(_: float) -> None:
+    return None
+
+
+def replace_status_tool(monkeypatch: pytest.MonkeyPatch, handler: Any) -> None:
+    """Swap the get_service_status handler for a test double (spy, fault or slow)."""
+    spec = registry.REGISTRY["get_service_status"]
+    tools = dict(registry.REGISTRY)
+    tools["get_service_status"] = replace(spec, handler=handler)
+    monkeypatch.setattr(registry, "REGISTRY", MappingProxyType(tools))
+
+
+def make_harness(provider: Any, fixtures: Fixtures, settings: Settings, **kwargs: Any) -> Harness:
+    kwargs.setdefault("sleep", no_sleep)
+    return Harness(provider, fixtures, settings, **kwargs)
+
+
+async def persisted_run(
+    db: Database,
+    fixtures: Fixtures,
+    settings: Settings,
+    objective: str = DEGRADED,
+    provider: Any | None = None,
+) -> AgentState:
+    """Run an agent with database checkpoints, like the API does."""
+
+    async def checkpoint(state: AgentState) -> None:
+        await asyncio.to_thread(db.save_state, state)
+
+    harness = Harness(provider or RuleBasedProvider(), fixtures, settings, checkpoint=checkpoint)
+    return await harness.run(new_state(objective))
+
+
+def incident_count(db: Database) -> int:
+    return len(db.list_incidents())

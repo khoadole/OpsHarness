@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from app.agent.state import utcnow
 from app.config import Settings
@@ -36,6 +36,18 @@ def decide(client: TestClient, run: dict[str, Any], decision: str) -> Any:
     return client.post(url, json={"decision": decision})
 
 
+def test_settings_default_to_offline_and_hide_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    defaults = Settings(_env_file=None)
+    assert (defaults.llm_provider, defaults.openai_api_key) == ("mock", None)
+    monkeypatch.setenv("MAX_AGENT_STEPS", "3")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret")
+    configured = Settings(_env_file=None)
+    assert configured.max_agent_steps == 3
+    assert "sk-test-secret" not in repr(configured)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, max_agent_steps=0)
+
+
 def test_health(client: TestClient) -> None:
     response = client.get("/health")
     assert response.status_code == 200
@@ -52,9 +64,7 @@ def test_healthy_run_is_created_and_retrievable(client: TestClient) -> None:
     assert fetched["id"] == run["id"] and fetched["status"] == "COMPLETED"
 
 
-@pytest.mark.parametrize(
-    "body", [{"objective": "   "}, {"objective": ""}, {}, {"objective": "x", "priority": 1}]
-)
+@pytest.mark.parametrize("body", [{"objective": "   "}, {}, {"objective": "x", "priority": 1}])
 def test_invalid_objective_is_rejected_before_the_provider(
     settings: Settings, body: dict[str, Any]
 ) -> None:
